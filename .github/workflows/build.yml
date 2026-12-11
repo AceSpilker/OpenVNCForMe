@@ -113,8 +113,14 @@ jobs:
       - name: 前端与 Electron 类型检查（含模板严格检查）
         run: npm run typecheck
 
+      # -v 加上不缓冲输出：每个用例跑完就写一行到日志，卡住时能直接看出停在哪一条。
+      # faulthandler_timeout：单个用例超过 90 秒，就把所有线程的调用栈打进日志。
+      # 这一步单独限时，测试卡死时不用等到整个任务的时限才拿到日志。
       - name: 后端测试（pytest）
-        run: npm test
+        timeout-minutes: 20
+        env:
+          PYTHONUNBUFFERED: '1'
+        run: npm test -- -v -o faulthandler_timeout=90 --durations=20
 
       - name: 构建引擎（PyInstaller，本机架构）
         run: npm run engine:build

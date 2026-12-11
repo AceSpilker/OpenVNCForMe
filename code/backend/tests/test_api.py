@@ -4,9 +4,11 @@ from __future__ import annotations
 import asyncio
 import csv
 import io
+import ipaddress
 import json
 import socket
 import struct
+import threading
 import zlib
 
 import httpx
@@ -274,6 +276,52 @@ async def test_lan_scan_and_wol(client: httpx.AsyncClient):
     assert (await client.post("/api/lan/scan", json={"cidr": "not-a-cidr"})).status_code == 422
     assert (await client.post("/api/wol", json={"mac": "nope"})).status_code == 422
     assert (await client.post("/api/wol", json={"mac": "AA:BB:CC:DD:EE:FF"})).json() == {"ok": True}
+
+
+def test_local_addresses_never_resolve_the_hostname(monkeypatch):
+    """枚举本机地址不能按主机名做域名解析。解析在 DNS 不响应的网络里要等好几秒（云主机、公司内网、连着 VPN 时都可能），
+    后端又是单线程的，这期间所有远程画面都会冻住——GitHub 的 macOS 机器上实测，唤醒接口直接超时。
+    这里把「取主机名」和「域名解析」都换成会报错的，必须照样拿得到地址。"""
+    from app.services.network import local_cidr, local_ipv4_addresses
+
+    def forbidden(*_args, **_kwargs):  # noqa: ANN002, ANN003
+        raise AssertionError("枚举本机地址时不应该做域名解析")
+
+    monkeypatch.setattr(socket, "getaddrinfo", forbidden)
+    monkeypatch.setattr(socket, "gethostname", forbidden)
+    addresses = local_ipv4_addresses()
+    assert addresses, "网卡和出口地址都没枚举到"
+    for ip in addresses:
+        parsed = ipaddress.ip_address(ip)
+        assert parsed.version == 4 and not parsed.is_loopback
+    assert ipaddress.ip_network(local_cidr()).version == 4
+
+
+async def test_scan_and_wol_enumerate_addresses_off_the_event_loop(client: httpx.AsyncClient, monkeypatch):
+    """自动网段扫描和默认地址的唤醒都要先枚举本机地址。枚举是读系统信息的调用，放到线程里做，不占事件循环。
+    把两个枚举函数换成会记下自己所在线程的，核对它们都不在事件循环的线程上。"""
+    from app.services import network
+
+    loop_thread = threading.get_ident()
+    seen: dict[str, int] = {}
+
+    def fake_cidr() -> str:
+        seen["cidr"] = threading.get_ident()
+        return "127.0.0.0/30"
+
+    def fake_addresses() -> list[str]:
+        seen["addresses"] = threading.get_ident()
+        return []
+
+    monkeypatch.setattr(network, "local_cidr", fake_cidr)
+    monkeypatch.setattr(network, "local_ipv4_addresses", fake_addresses)
+    async with FakeVnc() as vnc:
+        scan = await client.post("/api/lan/scan", json={"ports": str(vnc.port), "mdns": False})
+        assert scan.status_code == 200
+        assert scan.json() == [{"host": "127.0.0.1", "port": vnc.port, "name": "", "source": "tcp"}]
+    assert (await client.post("/api/wol", json={"mac": "AA:BB:CC:DD:EE:FF"})).json() == {"ok": True}
+    assert seen["cidr"] != loop_thread, "自动网段扫描在事件循环的线程上枚举了本机地址"
+    assert seen["addresses"] != loop_thread, "唤醒在事件循环的线程上枚举了本机地址"
 
 
 # ---------------- 会话 ----------------

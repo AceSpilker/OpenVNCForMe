@@ -203,12 +203,21 @@ def local_cidr() -> str:
 
 
 def local_ipv4_addresses() -> list[str]:
-    """本机所有非回环的 IPv4 地址。"""
+    """本机所有非回环的 IPv4 地址。
+
+    直接枚举网卡，不按主机名做域名解析：解析在 DNS 不响应的网络里要等好几秒（云主机、公司内网、连着 VPN 时都可能），
+    而后端是单线程的，等的时候所有远程画面都会冻住。枚举不到时还有「默认路由的出口地址」兜底。
+    """
     ips: set[str] = set()
     try:
-        for info in socket.getaddrinfo(socket.gethostname(), None, family=socket.AF_INET, type=socket.SOCK_DGRAM):
-            ips.add(info[4][0])
-    except socket.gaierror:
+        import ifaddr  # zeroconf 的依赖，随它一起装；只是读系统里的网卡列表，不发任何包
+
+        for adapter in ifaddr.get_adapters(include_unconfigured=True):
+            for item in adapter.ips:
+                address = getattr(item, "ip", item)  # 没配地址的网卡给的是空字符串
+                if getattr(item, "is_IPv4", False) and isinstance(address, str):
+                    ips.add(address)
+    except Exception:  # noqa: BLE001 - 个别环境枚举不了，下面还有出口地址
         pass
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     try:
@@ -235,7 +244,8 @@ async def lan_scan(request: dict) -> list[dict]:
         raise ApiError(422, "validation", "请求体必须是对象")
     cidr = str(request.get("cidr") or "auto").strip()
     try:
-        network = ipaddress.ip_network(local_cidr() if cidr in ("", "auto") else cidr, strict=False)
+        # 枚举网卡交给线程去做：这是读系统信息的调用，不该占着事件循环（一占，正在传的远程画面就停了）
+        network = ipaddress.ip_network((await asyncio.to_thread(local_cidr)) if cidr in ("", "auto") else cidr, strict=False)
     except ValueError as exc:
         raise ApiError(422, "validation", f"网段格式不正确：{cidr}") from exc
     if network.version != 4:
@@ -399,7 +409,8 @@ async def wake_on_lan(request: dict) -> dict[str, Any]:
             raise ApiError(422, "validation", "广播地址格式不正确") from exc
     else:
         targets = {"255.255.255.255"}
-        for ip in local_ipv4_addresses():
+        # 和上面一样：枚举网卡放到线程里，不占事件循环
+        for ip in await asyncio.to_thread(local_ipv4_addresses):
             targets.add(f"{ip.rsplit('.', 1)[0]}.255")
 
     packet = build_magic_packet(mac)

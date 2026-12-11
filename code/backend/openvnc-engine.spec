@@ -41,6 +41,7 @@ for package in (
     "cryptography",
     "certifi",
     "bcrypt",
+    "ifaddr",  # zeroconf 的依赖，枚举本机网卡要直接用它；它是在函数里按需导入的，显式列出来防止漏带
 ):
     try:
         hiddenimports += collect_submodules(package)

@@ -46,6 +46,10 @@ CREATE TABLE IF NOT EXISTS connections (
     -- 这台主机的键位映射：global 跟随全局设置；custom 用下面这张表；native 原样发送
     keymap_mode         TEXT    NOT NULL DEFAULT 'global',
     keymap              TEXT    NOT NULL DEFAULT '[]',
+    -- 远程助手（文件剪贴板）：端口；配对之后记下助手证书的指纹，之后每次连接都核对它。
+    -- 配对令牌不在这里：由 Electron safeStorage 保存，后端只在内存里持有
+    helper_port         INTEGER NOT NULL DEFAULT 15900,
+    helper_fingerprint  TEXT    NOT NULL DEFAULT '',
     last_connected      TEXT,
     created_at          TEXT    NOT NULL,
     updated_at          TEXT    NOT NULL
@@ -118,6 +122,8 @@ class Database:
             "connections": {
                 "keymap_mode": "TEXT NOT NULL DEFAULT 'global'",
                 "keymap": "TEXT NOT NULL DEFAULT '[]'",
+                "helper_port": "INTEGER NOT NULL DEFAULT 15900",
+                "helper_fingerprint": "TEXT NOT NULL DEFAULT ''",
             },
             "groups": {"probe": "INTEGER NOT NULL DEFAULT 1"},
         }

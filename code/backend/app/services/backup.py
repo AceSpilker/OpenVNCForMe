@@ -46,6 +46,8 @@ EXPORT_FIELDS = (
     "mac",
     "note",
     "keymap",
+    # 助手端口跟着连接走；助手的配对（指纹、令牌）不迁移：那是在别的电脑上重新配对的事
+    "helperPort",
 )
 
 CSV_COLUMNS = (
@@ -66,6 +68,7 @@ CSV_COLUMNS = (
     ("sshUser", "SSH用户"),
     ("encoding", "首选编码"),
     ("favorite", "收藏"),
+    ("helperPort", "助手端口"),
 )
 
 # 导入时各字段接受的列名（统一转成小写、去掉空白与下划线后比较），兼容本程序的中文表头与常见英文表头
@@ -87,6 +90,7 @@ CSV_ALIASES = {
     "sshUser": ("sshuser", "ssh用户"),
     "encoding": ("encoding", "首选编码"),
     "favorite": ("favorite", "favourite", "收藏"),
+    "helperPort": ("helperport", "助手端口"),
 }
 
 _TRUE = {"1", "true", "yes", "y", "是", "on"}
@@ -428,8 +432,11 @@ def _to_connection(record: dict, repos: Repositories, group_map: dict[str, int],
         clean["port"] = _to_int(port)
     else:
         clean.pop("port", None)
-    if "sshPort" in clean:
-        clean["sshPort"] = _to_int(clean["sshPort"])
+    for key in ("sshPort", "helperPort"):
+        if key in clean:
+            clean[key] = _to_int(clean[key])
+    # 助手的配对（证书指纹）是信任状态：不跟着备份迁移到别的电脑，到了那边重新配对
+    clean.pop("helperFingerprint", None)
     for key in ("sshTunnel", "favorite"):
         if key in clean:
             clean[key] = _to_bool(clean[key])

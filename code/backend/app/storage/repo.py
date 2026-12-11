@@ -43,6 +43,9 @@ CONNECTION_DEFAULTS: dict[str, Any] = {
     # 这台主机的键位映射：global 跟随全局设置；custom 用 keymap 这张表；native 原样发送
     "keymapMode": "global",
     "keymap": [],
+    # 远程助手（文件剪贴板）：被控机上助手的端口；配对之后记下的助手证书指纹（配对码的前 16 位）
+    "helperPort": 15900,
+    "helperFingerprint": "",
 }
 
 # 契约字段 → 数据库列
@@ -68,6 +71,8 @@ CONNECTION_COLUMNS = {
     "note": "note",
     "keymapMode": "keymap_mode",
     "keymap": "keymap",
+    "helperPort": "helper_port",
+    "helperFingerprint": "helper_fingerprint",
 }
 
 DEFAULT_SHORTCUTS = [
@@ -283,6 +288,12 @@ def normalize_connection(data: dict[str, Any], base: dict[str, Any] | None = Non
         )
     out["keymap"] = clean_keymap
 
+    out["helperPort"] = _int_in(merged["helperPort"], 1, 65535, "助手端口")
+    helper_fingerprint = _text(merged["helperFingerprint"], "助手指纹", 32).upper()
+    if helper_fingerprint and not re.match(r"^[A-Z2-7]{16}$", helper_fingerprint):
+        raise ValueError("助手指纹格式不正确（应该是配对码的前 16 位）")
+    out["helperFingerprint"] = helper_fingerprint
+
     fingerprint = _text(merged["trustedFingerprint"], "证书指纹", 128)
     if fingerprint and not re.match(r"^[0-9A-F]{2}(:[0-9A-F]{2}){31}$", fingerprint.upper()):
         raise ValueError("证书指纹格式不正确")
@@ -314,6 +325,8 @@ def _row_to_connection(row: sqlite3.Row) -> dict[str, Any]:
         "note": row["note"],
         "keymapMode": row["keymap_mode"],
         "keymap": json.loads(row["keymap"] or "[]"),
+        "helperPort": row["helper_port"],
+        "helperFingerprint": row["helper_fingerprint"],
         "lastConnected": row["last_connected"],
         "createdAt": row["created_at"],
         "updatedAt": row["updated_at"],
@@ -401,6 +414,13 @@ class Repositories:
     def set_trusted_fingerprint(self, conn_id: int, fingerprint: str) -> None:
         self.db.execute(
             "UPDATE connections SET trusted_fingerprint = ?, updated_at = ? WHERE id = ?",
+            (fingerprint, now_str(), conn_id),
+        )
+
+    def set_helper_fingerprint(self, conn_id: int, fingerprint: str) -> None:
+        """和被控机的助手配对之后记下它证书的指纹；传空字符串等于忘记这个助手。"""
+        self.db.execute(
+            "UPDATE connections SET helper_fingerprint = ?, updated_at = ? WHERE id = ?",
             (fingerprint, now_str(), conn_id),
         )
 

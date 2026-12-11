@@ -361,7 +361,7 @@ async def test_session_streams_frames_and_forwards_input(server: LiveServer, cli
             assert ready["type"] == "ready" and (ready["width"], ready["height"]) == (320, 200)
             assert "raw" in ready["encodings"] and ready["desktopName"] == "Fake VNC"
 
-            frame_id, rects, width, height, pixels = parse_frame(await asyncio.wait_for(ws.recv(), 5))
+            frame_id, rects, width, height, pixels = await recv_frame(ws, 5)
             assert (width, height) == (320, 200) and rects == [(0, 0, 320, 200)]
             assert pixels[0][:4] == bytes([10, 20, 30, 255]), "像素应是 RGBA"
 
@@ -389,7 +389,7 @@ async def test_session_streams_frames_and_forwards_input(server: LiveServer, cli
             vnc.queue([(C.ENCODING_RAW, (100, 50, 40, 30), H.bgrx(solid((200, 100, 50), 40, 30)))])
             await vnc.wait_for("pixel_format", 2)
             assert vnc.client_pixel_format == RGB565.pack()
-            _, rects, _, _, pixels = parse_frame(await asyncio.wait_for(ws.recv(), 5))
+            _, rects, _, _, pixels = await recv_frame(ws, 5)
             assert rects == [(100, 50, 40, 30)] and pixels[0][:4] == bytes([200, 100, 50, 255])
 
         # 通道关闭后再显式关闭会话
@@ -870,7 +870,7 @@ async def test_clipboard_mode_gates_each_direction(server: LiveServer, client: h
         try:
             async with ws_connect(url, max_size=None) as ws:
                 await recv_json(ws)
-                parse_frame(await asyncio.wait_for(ws.recv(), 5))
+                await recv_frame(ws, 5)
                 await ws.send(struct.pack("<BI", 0x05, len("本地内容".encode())) + "本地内容".encode())  # 本地 → 远程
                 await vnc.send_cut_text("远程内容".encode())  # 远程 → 本地
                 # 收一小段时间，把这期间界面收到的所有消息攒起来

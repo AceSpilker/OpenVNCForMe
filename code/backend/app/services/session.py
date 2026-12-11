@@ -104,6 +104,9 @@ class Session:
     clip_encode: str
     adaptive: bool
     started_at: float = field(default_factory=time.time)
+    # 文件剪贴板要到同一台主机的助手那里去连：直连用 host，经 SSH 隧道的复用同一条隧道
+    host: str = ""
+    tunnel: Any = None
     closers: list = field(default_factory=list)  # 关闭会话时要顺带关闭的资源（SSH 连接等）
     listeners: set = field(default_factory=set)
     send_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
@@ -148,9 +151,17 @@ class Session:
 
 
 class SessionManager:
-    def __init__(self, repos: Repositories) -> None:
+    def __init__(self, repos: Repositories, clipshare: Any = None) -> None:
         self.repos = repos
         self.sessions: dict[str, Session] = {}
+        self.clipshare = clipshare  # 文件剪贴板（services/clipshare.py）；不给的话会话里就没有这个功能
+
+    def notify_clip(self, session_id: str, message: dict[str, Any], only: Any = None) -> None:
+        """文件剪贴板服务把消息交给某个会话的观看者（后台发送，不等它发完）。"""
+        session = self.sessions.get(session_id)
+        if session is None or session.closing:
+            return
+        asyncio.create_task(self._send_text(session, message, only=only))
 
     # ---------------- 建立 / 查询 / 关闭 ----------------
 
@@ -226,6 +237,7 @@ class SessionManager:
             clip_encode=settings.get("clipEncode") or "auto",
             adaptive=bool(settings.get("adaptive")),
         )
+        session.host, session.tunnel = host, tunnel
         if tunnel is not None:
             session.closers.append(tunnel.close)
         self.sessions[session.id] = session
@@ -289,6 +301,11 @@ class SessionManager:
         session.closing = True
         if session.close_timer is not None:
             session.close_timer.cancel()
+        if self.clipshare is not None:
+            try:
+                await self.clipshare.close(session_id)
+            except Exception:  # noqa: BLE001 - 关闭阶段的异常无需上报
+                pass
         current = asyncio.current_task()
         tasks = [
             t
@@ -350,6 +367,9 @@ class SessionManager:
             session.outstanding = 1
         else:
             await self._request_update(session, incremental=False)
+        if self.clipshare is not None:
+            # 文件剪贴板：有人看了才去连那台电脑上的助手。放在 ready 之后，界面先知道会话已经接上
+            await self.clipshare.attach(session, viewer=websocket)
         try:
             while True:
                 message = await websocket.receive()
@@ -411,6 +431,9 @@ class SessionManager:
         if not isinstance(data, dict):
             return
         kind = data.get("type")
+        if isinstance(kind, str) and kind.startswith("helper.") and self.clipshare is not None:
+            await self.clipshare.handle(session, data)
+            return
         if kind == "ping":
             await self._send_text(session, {"type": "pong", "t": data.get("t")})
         elif kind == "quality":

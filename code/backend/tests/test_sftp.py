@@ -18,7 +18,7 @@ from app.rfb import const as C
 from app.services.sftp import SftpManager
 from fake_vnc import FakeVnc
 from test_decoders import solid
-from test_api import TOKEN, LiveServer, create, parse_frame, recv_json
+from test_api import TOKEN, LiveServer, create, recv_frame, recv_json
 
 PASSWORD = "sftp-pass"
 BIG = bytes(range(256)) * 4096  # 1 MiB
@@ -306,7 +306,7 @@ async def test_vnc_session_through_ssh_tunnel(lab: Lab):
         async with ws_connect(url, max_size=None) as ws:
             ready = await recv_json(ws)
             assert ready["type"] == "ready" and (ready["width"], ready["height"]) == (320, 200)
-            _, rects, _, _, pixels = parse_frame(await asyncio.wait_for(ws.recv(), 5))
+            _, rects, _, _, pixels = await recv_frame(ws, 5)
             assert rects == [(0, 0, 320, 200)] and pixels[0][:4] == bytes([10, 20, 30, 255])
         assert (await lab.http.delete(f"/api/sessions/{info['sessionId']}")).json() == {"ok": True}
 

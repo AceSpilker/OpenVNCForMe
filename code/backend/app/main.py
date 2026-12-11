@@ -38,7 +38,9 @@ from fastapi.responses import JSONResponse  # noqa: E402
 from starlette.exceptions import HTTPException as StarletteHTTPException  # noqa: E402
 
 from app import api  # noqa: E402
-from app.config import VERSION, db_path, get_token  # noqa: E402
+from app.config import VERSION, db_path, get_token, helper_path  # noqa: E402
+from app.helper.bridge import LocalBridge  # noqa: E402
+from app.services.clipshare import ClipShare  # noqa: E402
 from app.errors import ApiError  # noqa: E402
 from app.services.sftp import SftpManager  # noqa: E402
 from app.services.session import SessionManager  # noqa: E402
@@ -55,6 +57,7 @@ async def lifespan(app: FastAPI):
     await asyncio.to_thread(repos.add_audit, "system", "OpenVNCForMe", f"后端已启动（版本 {VERSION}）")
     yield
     await app.state.sessions.shutdown()
+    await app.state.clipshare.shutdown()
     app.state.sftp.disconnect_all()
     await asyncio.to_thread(repos.db.close)
 
@@ -65,6 +68,9 @@ def create_app(db_file=None) -> FastAPI:  # noqa: ANN001
     app.state.db = db
     app.state.repos = Repositories(db)
     app.state.sessions = SessionManager(app.state.repos)
+    # 文件剪贴板：本机只有一个桥接进程，所有会话共用；每个会话各自连到对方电脑上的助手
+    app.state.clipshare = ClipShare(app.state.repos, LocalBridge(helper_path()), notify=app.state.sessions.notify_clip)
+    app.state.sessions.clipshare = app.state.clipshare
     app.state.sftp = SftpManager(known_hosts=db.path.parent / "known_hosts")
 
     # 渲染进程在 Electron 里来自 file://，在开发时来自 Vite 的端口，所以要放开跨域

@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import os
+import platform
 import secrets
 import sys
 from pathlib import Path
@@ -41,6 +42,24 @@ def data_dir() -> Path:
 
 def db_path() -> Path:
     return data_dir() / "openvnc.db"
+
+
+def helper_path() -> str:
+    """远程助手（本机桥接）可执行文件的位置。
+
+    桌面壳通过 OPENVNC_HELPER 告诉后端（打包后在应用包里，开发时是 npm run helper:build 的产物）。
+    直接跑后端（npm run dev:web）时没设这个变量，就到 code/dist/helper 下找本机架构的那一个；都没有返回空字符串，
+    文件剪贴板显示成「这个安装包里没有助手」。
+    """
+    path = os.environ.get("OPENVNC_HELPER", "").strip()
+    if not path:
+        system = "mac" if sys.platform == "darwin" else "win" if sys.platform.startswith("win") else ""
+        machine = platform.machine().lower()
+        arch = "x64" if machine in ("x86_64", "amd64") else "arm64" if machine in ("arm64", "aarch64") else ""
+        if system and arch:
+            name = "openvnc-helper.exe" if system == "win" else "openvnc-helper"
+            path = str(Path(__file__).resolve().parents[2] / "dist" / "helper" / f"{system}-{arch}" / name)
+    return path if path and os.path.isfile(path) else ""
 
 
 def get_token() -> str:

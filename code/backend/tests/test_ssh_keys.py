@@ -230,7 +230,7 @@ async def test_unusable_key_files_give_clear_errors(tmp_path):
     with pytest.raises(SshError, match="找不到 SSH 私钥文件"):
         await connect_ssh([hop], password=None, key_path=str(missing))
     junk = tmp_path / "junk"
-    junk.write_text("这不是私钥，只是一段文字\n")
+    junk.write_text("这不是私钥，只是一段文字\n", encoding="utf-8")  # 西文 Windows 的默认编码不是 UTF-8
     with pytest.raises(SshError, match="无法识别") as caught:
         await connect_ssh([hop], password=None, key_path=str(junk))
     assert not isinstance(caught.value, SshAuthError), "文件根本不是私钥时，不该让用户去试口令"

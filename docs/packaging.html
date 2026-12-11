@@ -197,7 +197,8 @@
   <div class="callout note"><strong>实现说明</strong>图标文件都在 <code>code/electron/builder/</code> 下，由 <code>code/scripts/make-icons.py</code> 从同一份 1024 的设计稿渲染出来，不要手改：小于 128 像素时会去掉指针、远山这些细节，并给线条留最小像素宽度，16 / 32 像素也认得出来。界面里的标志（标题栏、启动页、首次向导）和浏览器标签页图标也是从这份设计稿渲染的。要改设计，改脚本顶部的坐标和颜色，再运行 <code>backend/.venv/bin/python scripts/make-icons.py</code>（加 <code>--preview</code> 只出预览图，不改文件）。macOS 上的效果在本机核对过；Windows 图标只核对了文件里的 7 档，装到 Windows 上的显示效果还没有实际看过。</div>
 
   <h2>CI（GitHub Actions）</h2>
-  <p><strong>只在手动触发时运行</strong>（<code>workflow_dispatch</code>），不随推送启动，也不靠标签自动跑。按项目的决定，日常打包在开发机上做（macOS 在本机 <code>npm run dist</code>；Windows 在虚拟机里），云端只在需要的时候手动跑一遍，确认四个平台还能构建、测试还过。这条流水线<strong>不会创建 GitHub Release</strong>，发布走 <code>publish-release.mjs</code>。</p>
+  <p><strong>只在手动触发时运行</strong>（<code>workflow_dispatch</code>），不随推送启动，也不靠标签自动跑。按项目的决定，日常打包在开发机上做（macOS 在本机 <code>npm run dist</code>；Windows 在虚拟机里），云端只在需要的时候手动跑一遍，确认四个平台还能构建、测试还过。这条流水线<strong>不会创建 GitHub Release</strong>，发布走 <code>publish-release.mjs</code>。<br>
+  这台开发机上有一处要注意：改了 <code>.github/workflows/</code> 的提交不能用 gh 的令牌经 HTTPS 推送——那个令牌没有 <code>workflow</code> 权限，GitHub 会拒绝；要走仓库默认的 SSH。</p>
   <p>流水线（见仓库根目录的 <code>.github/workflows/build.yml</code>）分四类任务：</p>
   <ol>
     <li><strong>engine</strong>：四种机器各自跑类型检查，并构建<strong>本机架构</strong>的 PyInstaller 引擎，上传 <code>dist/engine-&lt;arch&gt;</code>。</li>
@@ -211,7 +212,7 @@
 ① <strong>macOS Apple Silicon（本机完整走通）</strong>：<code>npm run helper:build</code> 交叉编译出四个平台的远程助手（Windows x64 / ARM64、macOS arm64 / x64，可执行文件各 5.6–6.2 MB，zip 各 2.3–2.6 MB）；<code>npm run engine:build</code> + <code>npm run dist</code> 打出 <code>releases/0.2.0/macos/</code> 下的 <code>OpenVNCForMe-0.2.0-arm64-mac.dmg</code>（约 163 MB）、zip、两个 blockmap 和 <code>latest-mac.yml</code>。打包时的核对这次是真正跑过的：打包前确认引擎和助手都在，打完核对包里的引擎（155 项逐项一致）和助手，只带自己架构的引擎，DMG 和 zip 里也一致。<code>npm run smoke -- --app</code> 对打出来的应用冒烟通过（启动、后端就绪、连上演示主机出画面，窗口开在副屏）。再用端到端的测试驱动去操作这个打包后的应用，11 项全过：版本号在应用、引擎、界面三处都是 0.2.0；跑着的后端进程是应用包里的引擎、本机桥接是应用包里的助手；全屏（按钮和菜单里的 F11）、滚轮速度、键盘直通、图标与文字对齐巡检（83 处）、「文件剪贴板」胶囊和弹层都正常。<code>manifest.json</code> 和 <code>SHA256SUMS.txt</code> 与硬盘上的 9 个文件核对一致。<br>
 ② <strong>发布规则本身</strong>：旧的 0.1.0 Windows 包挪进了 <code>releases/0.1.0/</code>；<code>npm run version:check</code> 核对版本号各处一致、<code>.gitignore</code> 与配置相符。<br>
 ③ <strong>0.1.0 时的情况</strong>（留档）：macOS Apple Silicon 本机完整走通；Windows 在一台 Windows 11（ARM64）虚拟机里真实构建，两个架构的引擎每个文件都核对过 PE 架构，<code>npm run dist</code> 打出全部六个包并逐项核对包里的引擎，安装包传回 Mac 时核对过 SHA-256。详见 <a href="roadmap.html">路线图</a>。<br>
-<strong>还没验证的</strong>：0.2.0 的 Windows 安装包没有打（0.1.0 的六个 Windows 包打出来过，但没有在桌面会话里安装、运行过）；Intel Mac 没有环境；<strong>签名与公证</strong>没有证书，只验证了「没有凭据时自动跳过、照常打包」，安装包没有签名（Windows 上首次运行会出现 SmartScreen 的「Windows 已保护你的电脑」，要点「更多信息 → 仍要运行」；macOS 上会被 Gatekeeper 拦截）；改成只能手动触发之后的云端流水线没有在 GitHub 上跑过；Windows 版和 Intel Mac 版的远程助手只是编出来了，没有运行过。</div>
+<strong>还没验证的</strong>：0.2.0 的 Windows 安装包没有打（0.1.0 的六个 Windows 包打出来过，但没有在桌面会话里安装、运行过）；Intel Mac 没有环境；<strong>签名与公证</strong>没有证书，只验证了「没有凭据时自动跳过、照常打包」，安装包没有签名（Windows 上首次运行会出现 SmartScreen 的「Windows 已保护你的电脑」，要点「更多信息 → 仍要运行」；macOS 上会被 Gatekeeper 拦截）；改成只能手动触发之后的云端流水线没有在 GitHub 上跑过（旧配置在推送 0.2.0 前几个提交时被触发过一次，当场取消，只跑完了 Windows 上的后端测试：242 项通过、1 项失败，是测试里的编码问题，已修）；Windows 版和 Intel Mac 版的远程助手只是编出来了，没有运行过。</div>
 
 </main>
 <script src="doc-helper.js"></script>

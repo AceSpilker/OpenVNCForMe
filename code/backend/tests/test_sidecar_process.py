@@ -29,6 +29,7 @@ def _start_backend(data_dir: Path, watch_parent: bool) -> subprocess.Popen:
         stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL,
         text=True,
+        encoding="utf-8",  # 后端按 UTF-8 输出就绪行；西文 Windows 的默认编码不是 UTF-8
     )
 
 

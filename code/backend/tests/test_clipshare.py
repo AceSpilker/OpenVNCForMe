@@ -585,6 +585,7 @@ async def test_real_helper_unpair(tmp_path):
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,
+            encoding="utf-8",  # 助手按 UTF-8 输出；西文 Windows 的默认编码不是 UTF-8
         )
         try:
             async with asyncio.timeout(15):
@@ -660,6 +661,7 @@ async def test_clipshare_with_real_helper(tmp_path, server, client, bridge):
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         text=True,
+        encoding="utf-8",  # 同上
     )
     try:
         code = None

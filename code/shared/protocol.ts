@@ -132,6 +132,8 @@ export interface Settings {
   defaultQuality: QualityLevel;
   defaultScale: 'auto' | '100%' | 'fill';
   fpsCap: number;
+  /** 滚轮速度倍数（1–10）：远程每格滚动的倍数；1 是一格对一格 */
+  scrollSpeed: number;
   adaptive: boolean;
   reconnect: boolean;
   retryTimes: number;

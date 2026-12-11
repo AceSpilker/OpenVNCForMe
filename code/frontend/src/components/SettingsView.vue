@@ -338,6 +338,12 @@ function checkUpdate(): void {
           </el-select>
         </div>
         <div class="setting-row">
+          <div class="grow"><div class="strong">滚轮速度</div>
+            <div class="muted">滚一格时远程滚动的倍数（1–10）。1 是一格对一格；嫌慢就调大，立即生效</div>
+          </div>
+          <el-input-number :model-value="get('scrollSpeed', 1)" :min="1" :max="10" @update:model-value="(v: number | undefined) => set('scrollSpeed', v ?? 1)" />
+        </div>
+        <div class="setting-row">
           <div class="grow"><div class="strong">显示底部 HUD</div><div class="muted">加密 / 编码 / 帧率 / 延迟 / 下行</div></div>
           <el-switch :model-value="get('showHud', true)" @update:model-value="(v: string | number | boolean) => set('showHud', !!v)" />
         </div>

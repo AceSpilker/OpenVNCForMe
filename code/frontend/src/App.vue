@@ -86,14 +86,31 @@ function onIdleActivity(): void {
 watch(() => settingsStore.settings?.autoLock, rearmIdleLock);
 watch(() => settingsStore.masterPasswordSet, rearmIdleLock);
 
-/* ---------- 桌面壳（Electron）：关闭确认 / 托盘菜单 ---------- */
+/* ---------- 桌面壳（Electron）：关闭确认 / 托盘菜单 / 全屏状态 ---------- */
 let detachDesktop: (() => void)[] = [];
 let closeAskOpen = false;
+let onWebFullscreen: (() => void) | null = null;
+
+/**
+ * 全屏状态以主进程为准：应用菜单的 F11 / ⌃⌘F、macOS 的绿色按钮、工具条上的按钮都能切换窗口全屏，
+ * 主进程每次都广播过来（app:fullscreen-changed）。窗口全屏且停在会话上时进入沉浸全屏，界面上只留远程桌面。
+ */
+function initFullscreenState(): void {
+  const bridge = window.ovnc;
+  if (bridge) {
+    detachDesktop.push(bridge.app.onFullscreen((on) => (ui.windowFullscreen = on)));
+    void bridge.app.isFullscreen().then((on) => (ui.windowFullscreen = on));
+    return;
+  }
+  // Web 模式没有主进程：用浏览器自己的全屏接口
+  document.addEventListener('fullscreenchange', (onWebFullscreen = () => (ui.windowFullscreen = !!document.fullscreenElement)));
+}
 
 function initDesktopBridge(): void {
   const bridge = window.ovnc;
+  initFullscreenState();
   if (!bridge) return;
-  detachDesktop = [
+  detachDesktop.push(
     bridge.app.onCloseRequested(() => {
       void handleCloseRequested();
     }),
@@ -102,7 +119,7 @@ function initDesktopBridge(): void {
       if (conn) void sessionsStore.openConnection(conn);
     }),
     bridge.tray.onLock(lockNow),
-  ];
+  );
 }
 
 /** 关闭行为为「每次询问」：主进程把关闭请求交过来，由用户选择托盘 / 退出 / 取消 */
@@ -151,7 +168,8 @@ onMounted(() => {
   initDesktopBridge();
   window.addEventListener('mousemove', onIdleActivity, { passive: true });
   window.addEventListener('keydown', onSearchHotkey, true);
-  window.addEventListener('keydown', onIdleActivity, { passive: true });
+  // 键盘活动也记在捕获阶段：发给远程的按键在文档的捕获阶段就被拦下、不再往下传，冒泡阶段监听不到它
+  window.addEventListener('keydown', onIdleActivity, { passive: true, capture: true });
   window.addEventListener('mousedown', onIdleActivity, { passive: true });
   rearmIdleLock();
 });
@@ -159,21 +177,23 @@ onMounted(() => {
 onUnmounted(() => {
   for (const detach of detachDesktop) detach();
   detachDesktop = [];
+  if (onWebFullscreen) document.removeEventListener('fullscreenchange', onWebFullscreen);
   connectionsStore.stopProbing();
   sessionsStore.stopAll();
   if (idleTimer !== null) window.clearTimeout(idleTimer);
   window.removeEventListener('mousemove', onIdleActivity);
   window.removeEventListener('keydown', onSearchHotkey, true);
-  window.removeEventListener('keydown', onIdleActivity);
+  window.removeEventListener('keydown', onIdleActivity, true);
   window.removeEventListener('mousedown', onIdleActivity);
 });
 </script>
 
 <template>
   <el-config-provider :locale="zhCnLocale">
-    <div class="shell">
-      <TitleBar />
-      <TabBar />
+    <div class="shell" :class="{ immersive: ui.immersive }">
+      <!-- 沉浸全屏时标题栏和标签栏都收起：整屏只有远程桌面，切换会话用悬浮工具条上的「会话」菜单 -->
+      <TitleBar v-if="!ui.immersive" />
+      <TabBar v-if="!ui.immersive" />
       <div class="workspace">
         <ConnectionsView v-if="ui.view === 'connections'" />
         <WallView v-else-if="ui.view === 'wall'" />

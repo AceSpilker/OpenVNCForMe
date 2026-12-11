@@ -16,6 +16,7 @@ export const DEFAULT_SETTINGS: Settings = {
   defaultQuality: 'auto',
   defaultScale: 'auto',
   fpsCap: 30,
+  scrollSpeed: 1,
   adaptive: true,
   reconnect: true,
   retryTimes: 3,

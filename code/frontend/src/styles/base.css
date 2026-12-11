@@ -47,6 +47,9 @@ input, textarea { user-select: text; }
   box-shadow: 0 2px 8px rgba(14, 165, 233, 0.32);
 }
 .quick-connect { flex: 1; max-width: 460px; margin: 0 auto; }
+/* 放在输入框附加槽里的按钮（标题栏的「闪电连接」）：Element 在这里把按钮改成了行内块，
+   按钮里的图标和文字各自按基线排，图标比文字高出约 2 像素。恢复成行内弹性容器，图标和文字垂直居中。 */
+.el-input-group__append .el-button, .el-input-group__prepend .el-button { display: inline-flex; align-items: center; }
 .win-controls { display: flex; align-items: center; gap: 4px; }
 
 .tabbar {
@@ -182,18 +185,23 @@ input, textarea { user-select: text; }
   display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
   box-shadow: var(--ov-shadow-float);
 }
+/* 图标 + 文字：一律用行内弹性容器，图标和文字各自垂直居中，间距用 gap。
+   不要用行内元素靠基线排：那样图标贴着文字的基线，看上去比文字高出一截（图标顶对齐、文字居中）。 */
 .fb-item {
+  display: inline-flex; align-items: center; gap: 4px;
   font-size: 11.5px; font-weight: 600; color: var(--ov-text-2);
   padding: 3px 9px; border-radius: var(--ov-radius-pill);
   background: #f8fafc; border: 1px solid #e2e8f0;
+  white-space: nowrap; vertical-align: middle;
 }
+.fb-item > .el-icon, .hud-pill > .el-icon { flex: none; }
 .fb-item.sky    { background: #e0f2fe; border-color: #bae6fd; color: #0369a1; }
 .fb-item.emerald{ background: #d1fae5; border-color: #a7f3d0; color: #047857; }
 .fb-item.violet { background: #ede9fe; border-color: #ddd6fe; color: #6d28d9; }
 .fb-item.rose   { background: #ffe4e6; border-color: #fecdd3; color: #be123c; }
 .rec-dot {
-  width: 8px; height: 8px; border-radius: 50%; background: var(--ov-rose);
-  display: inline-block; margin-right: 4px; animation: ovnc-pulse 1s infinite;
+  width: 8px; height: 8px; flex: none; border-radius: 50%; background: var(--ov-rose);
+  animation: ovnc-pulse 1s infinite;
 }
 @keyframes ovnc-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.3; } }
 
@@ -230,10 +238,37 @@ input, textarea { user-select: text; }
 
 .hud-footer { flex: none; padding: 8px 18px 12px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; }
 .hud-pill {
+  display: inline-flex; align-items: center; gap: 5px;
   background: rgba(255, 255, 255, 0.92); border: 1px solid #dbe4ef;
   border-radius: var(--ov-radius-pill); padding: 4px 12px;
-  font-size: 12px; color: var(--ov-text-2); font-weight: 600;
+  font-size: 12px; color: var(--ov-text-2); font-weight: 600; white-space: nowrap;
 }
+
+/* ===== 沉浸全屏：窗口全屏且停在会话页，整屏只有远程桌面 =====
+   标题栏、标签栏由 App.vue 收起；这里把工具条、HUD、横幅改成悬浮在画面上，画面区域铺满整屏。 */
+.shell.immersive .session-view { background: #000; }
+.shell.immersive .float-toolbar-wrap {
+  position: absolute; top: 10px; left: 0; right: 0; padding: 0 16px;
+  pointer-events: none; /* 外层不挡远程画面，只有工具条本身能点 */
+}
+.shell.immersive .float-toolbar { pointer-events: auto; max-width: 100%; }
+.shell.immersive .canvas-stage { padding: 0; }
+.shell.immersive .canvas-frame { border: none; border-radius: 0; box-shadow: none; }
+/* 生产环境提示条不占画面：工具条里本来就有「只读观察中」 */
+.shell.immersive .prod-banner { display: none; }
+.shell.immersive .reconnect-banner {
+  position: absolute; top: 58px; left: 50%; transform: translateX(-50%); z-index: 8;
+  border: 1px solid #fde68a; border-radius: var(--ov-radius-pill); padding: 6px 14px;
+  box-shadow: var(--ov-shadow-float);
+}
+.shell.immersive .hud-footer {
+  position: absolute; bottom: 0; left: 0; right: 0; z-index: 8;
+  padding: 8px 16px; pointer-events: none;
+  transition: opacity .25s ease;
+}
+.shell.immersive .hud-pill { pointer-events: auto; }
+.shell.immersive .hud-footer.is-hidden { opacity: 0; }
+.shell.immersive .hud-footer.is-hidden .hud-pill { pointer-events: none; }
 
 /* ===== 分屏墙 ===== */
 .wall-view { flex: 1; padding: 16px 20px; overflow-y: auto; display: flex; flex-direction: column; gap: 14px; }

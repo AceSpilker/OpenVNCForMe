@@ -11,6 +11,8 @@
  *      - 默认：node_modules 里的 Electron 加载本项目，OPENVNC_ENGINE 指向 dist/engine-<arch> 的引擎；
  *      - --app：直接运行 dist/stage 里打包好的应用（解包目录，electron-builder 的暂存输出，真正要发布的内容）；
  *   3. 主进程冒烟逻辑通过后退出码 0；任何一步失败退出码非 0，原因以 [smoke] fail 开头打印。
+ *      成功时打印 `[smoke] ok port=… display=secondary`：冒烟窗口开在副屏上（主屏幕有人在工作）。
+ *      机器上只有一块屏幕时应用会直接报错退出（不会在主屏上将就着开）；CI 这类环境设 OPENVNC_DISPLAY=primary 放开。
  *
  * 端口 5900 在 macOS 上是系统自带的「屏幕共享」，这里绝不使用。
  */
@@ -94,7 +96,8 @@ async function main() {
   const python = devPython();
   if (!fs.existsSync(python)) fail(`未找到后端 Python 虚拟环境（${python}），请先运行 npm run backend:setup`);
 
-  const env = { ...process.env, OPENVNC_SMOKE: '1' };
+  // 冒烟窗口只开在副屏上（主屏幕有人在工作）；只有一块屏幕的环境（比如 CI）用 OPENVNC_DISPLAY=primary 放开
+  const env = { ...process.env, OPENVNC_SMOKE: '1', OPENVNC_DISPLAY: process.env.OPENVNC_DISPLAY ?? 'secondary' };
   let command;
   let args;
   let label;

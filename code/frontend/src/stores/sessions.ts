@@ -488,6 +488,9 @@ export const useSessionsStore = defineStore('sessions', () => {
       // 等真正出画面（firstFrameAt）且稳定一段时间后，重试次数才会归零：
       // 只要把 WebSocket 连上就归零，遇到「连上即断」的服务端会无限重连下去
       tab.firstFrameAt = 0;
+      // 帧率是上一段连接的数字，清掉：新连接出画面之前不该显示旧值
+      tab.frontFrameCount = 0;
+      tab.stats.frontFps = 0;
       const rt = createRuntime(tab, resp.sessionId);
       rt.canvas.setScaleMode(tab.scale);
       rt.canvas.resize(tab.width || PLACEHOLDER_WIDTH, tab.height || PLACEHOLDER_HEIGHT);

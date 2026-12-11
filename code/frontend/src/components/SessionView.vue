@@ -1,8 +1,14 @@
 <script setup lang="ts">
 /**
  * 远程会话视图：画布挂载与输入捕获、悬浮工具栏（画质 / 缩放 / 只读 / 组合键 /
- * 宏 / 中文输入辅助 / 截图 / 录屏 / 画笔标注 / 性能面板 / 全屏 / 文件传输 / 断开）、
+ * 宏 / 发送中文文本（备用）/ 截图 / 录屏 / 画笔标注 / 性能面板 / 全屏 / 文件传输 / 断开）、
  * 生产环境提示条、自动重连横幅、底部 HUD。
+ *
+ * 全屏：窗口全屏且停在这个会话上时是「沉浸全屏」，标题栏、标签栏由 App.vue 收起，
+ * 这里把工具条和 HUD 改成悬浮在画面上，画面铺满整屏（样式见 base.css 的 .shell.immersive）。
+ *
+ * 键盘：按键原样发到远程（中文由远程自己的输入法输入）。监听挂在整个文档上，
+ * 点过工具条之后按键照样进远程；侧边面板、对话框开着的时候键盘归应用。
  */
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
@@ -22,13 +28,14 @@ import {
   Memo,
   RefreshRight,
   Star,
+  Switch,
   SwitchButton,
   VideoCamera,
   VideoPause,
 } from '@element-plus/icons-vue';
 import type { QualityLevel } from '@shared/protocol';
 import { copyImage, copyText, saveBinaryFile } from '@/services/saveFile';
-import { attachKeyboard, attachPointer, sendCombo } from '@/vnc/input';
+import { attachKeyboard, attachPointer, sendCombo, type DetachKeyboard } from '@/vnc/input';
 import { charToKeysym } from '@/vnc/keysym';
 import type { KeymapConfig } from '@/vnc/keymap';
 import { formatRate, latencyMs, useSessionsStore, type SessionTab } from '@/stores/sessions';
@@ -47,7 +54,9 @@ const rt = computed(() => sessionsStore.runtimeOf(props.sessionId));
 const stageRef = ref<HTMLDivElement>();
 const frameRef = ref<HTMLDivElement>();
 const perfOn = ref(false);
-const fullscreen = ref(false);
+
+/** 其它打开的会话（不含分屏墙里的）：沉浸全屏时标签栏收起了，用工具条上的「会话」菜单切换 */
+const otherSessions = computed(() => sessionsStore.tabs.filter((item) => !item.wall));
 
 const QUALITY_OPTIONS: { value: QualityLevel; label: string }[] = [
   { value: 'auto', label: '智能自适应' },
@@ -92,15 +101,19 @@ const RESOLUTION_PRESETS: [number, number][] = [
 ];
 
 /* ---------- 生命周期：画布挂载 / 输入捕获 ---------- */
-let detachKeyboard: (() => void) | null = null;
+let detachKeyboard: DetachKeyboard | null = null;
 let detachPointer: (() => void) | null = null;
 let resizeObserver: ResizeObserver | null = null;
-let onFsChange: (() => void) | null = null;
 let onActivity: (() => void) | null = null;
 let followTimer: number | null = null;
 
 function isCurrent(): boolean {
   return ui.view === 'session' && ui.activeSessionId === props.sessionId;
+}
+
+// 应用锁定（主密码遮罩）期间，或者这个会话是只读观察：键盘和鼠标一律不发往远程
+function inputBlocked(): boolean {
+  return tab.value.readOnly || ui.locked;
 }
 
 function applyScale(): void {
@@ -148,26 +161,39 @@ onMounted(() => {
   const canvasEl = canvas.el;
   // 每次按键都取最新配置：这台主机单独设置的映射优先，其次才是全局设置（改了设置立刻生效）
   const keymap = (): KeymapConfig => sessionsStore.keymapConfig(tab.value);
-  // 应用锁定（主密码遮罩）期间，键盘和鼠标一律不发往远程
-  const inputBlocked = (): boolean => tab.value.readOnly || ui.locked;
-  detachKeyboard = attachKeyboard(canvasEl, {
+  // 键盘监听挂在整个文档上：停在会话页、焦点不在应用自己的输入框里时，按键就直接进远程。
+  // 默认行为是按键原样发过去，中文由远程电脑自己的输入法输入，本机输入法不参与
+  detachKeyboard = attachKeyboard({
     onKeyDown: sendKeyEvent,
     isReadOnly: inputBlocked,
     keymap,
+    isActive: isCurrent,
   });
   detachPointer = attachPointer(canvasEl, {
     onPointer: sendPointerEvent,
     toRemote: (cx, cy) => rt.value?.canvas.clientToRemote(cx, cy) ?? { x: 0, y: 0 },
     isReadOnly: inputBlocked,
+    scrollSpeed: () => settingsStore.settings?.scrollSpeed ?? 1,
   });
   canvasEl.addEventListener('paste', onPaste);
   canvasEl.focus();
-  document.addEventListener('fullscreenchange', onFsChange = () => {
-    fullscreen.value = !!document.fullscreenElement;
-  });
-  document.addEventListener('mousemove', onActivity = () => armToolbarIdle());
+  document.addEventListener('mousemove', (onActivity = () => armToolbarIdle()));
   armToolbarIdle();
   applyScale();
+});
+
+// 进入 / 退出沉浸全屏后画面区域的大小变了：重算缩放，并把焦点交还给远程画布
+watch(
+  () => ui.immersive,
+  () => {
+    applyScale();
+    rt.value?.canvas.el.focus();
+  },
+);
+
+// 应用锁定、会话切成只读的时候，把已经发给远程、还按着的键松开，远程那边不能留下卡住的键
+watch(inputBlocked, (blocked) => {
+  if (blocked) detachKeyboard?.releaseAll();
 });
 
 // 远程分辨率或缩放模式变了：按新尺寸重算画布显示大小（窗口大小变化由 ResizeObserver 负责）
@@ -181,7 +207,6 @@ onUnmounted(() => {
   detachPointer?.();
   resizeObserver?.disconnect();
   rt.value?.canvas.el.removeEventListener('paste', onPaste);
-  if (onFsChange) document.removeEventListener('fullscreenchange', onFsChange);
   if (onActivity) document.removeEventListener('mousemove', onActivity);
   if (toolbarIdleTimer !== null) window.clearTimeout(toolbarIdleTimer);
   if (followTimer !== null) window.clearTimeout(followTimer);
@@ -276,14 +301,19 @@ function armToolbarIdle(): void {
   if (toolbarIdleTimer !== null) window.clearTimeout(toolbarIdleTimer);
   toolbarIdleTimer = null;
   toolbarHidden.value = false;
-  if (!fullscreen.value || toolbarPinned.value) return;
+  if (!ui.windowFullscreen || toolbarPinned.value) return;
   toolbarIdleTimer = window.setTimeout(() => {
     toolbarIdleTimer = null;
     toolbarHidden.value = true;
   }, TOOLBAR_IDLE_MS);
 }
 
-watch([fullscreen, toolbarPinned], armToolbarIdle);
+watch([() => ui.windowFullscreen, toolbarPinned], armToolbarIdle);
+
+/** 沉浸全屏时从工具条的「会话」菜单切换会话 */
+function switchSession(sessionId: string): void {
+  ui.activateSession(sessionId);
+}
 
 /** 快速直连的临时会话存进连接库并收藏（设计里的「直连后一键收藏」） */
 async function saveToLibrary(): Promise<void> {
@@ -591,12 +621,17 @@ function clearAnnot(): void {
 
 /* ---------- 全屏 / 断开 ---------- */
 
+/**
+ * 切换窗口全屏。全屏时界面上只有远程桌面（沉浸全屏，见 ui.immersive）。
+ * 快捷键：Windows / Linux 是 F11；macOS 是 ⌃⌘F，F11 默认被系统的「显示桌面」占用。
+ */
 async function toggleFullscreen(): Promise<void> {
   const bridge = window.ovnc;
   if (bridge) {
-    const next = !fullscreen.value;
+    // 以主进程的真实状态为准：菜单、系统的全屏按钮也能切换，本地记的可能已经旧了
+    const next = !(await bridge.app.isFullscreen());
     await bridge.app.setFullscreen(next);
-    fullscreen.value = next;
+    ui.windowFullscreen = next;
     return;
   }
   if (document.fullscreenElement) {
@@ -667,9 +702,21 @@ function copyHud(): void {
       </div>
     </div>
 
-    <!-- 悬浮工具栏 -->
+    <!-- 悬浮工具栏。mousedown 不让浏览器转移焦点：点过工具条之后按键照样直接进远程，不用再点一下远程画面 -->
     <div class="float-toolbar-wrap" :class="{ 'is-hidden': toolbarHidden }">
-      <div class="float-toolbar">
+      <div class="float-toolbar" @mousedown.prevent>
+        <el-dropdown v-if="ui.immersive && otherSessions.length > 1" @command="switchSession">
+          <span class="fb-item sky" style="cursor: pointer" title="切换会话（标签栏在全屏时收起了）"><el-icon><Switch /></el-icon> 会话 ▾</span>
+          <template #dropdown>
+            <el-dropdown-item
+              v-for="item in otherSessions"
+              :key="item.sessionId"
+              :command="item.sessionId"
+              :disabled="item.sessionId === props.sessionId"
+            >{{ item.name }}{{ item.sessionId === props.sessionId ? '（当前）' : '' }}</el-dropdown-item>
+          </template>
+        </el-dropdown>
+
         <el-dropdown>
           <span class="fb-item sky" style="cursor: pointer">画质：{{ QUALITY_OPTIONS.find((q) => q.value === tab.quality)?.label }}</span>
           <template #dropdown>
@@ -723,9 +770,11 @@ function copyHud(): void {
 
         <el-popover v-model:visible="imeVisible" width="360" trigger="click">
           <template #reference>
-            <span class="fb-item" style="cursor: pointer"><el-icon><EditPen /></el-icon> 中文输入</span>
+            <span class="fb-item" style="cursor: pointer" title="备用：远程电脑没有中文输入法时用。平时直接打字即可，中文由远程的输入法输入">
+              <el-icon><EditPen /></el-icon> 发送中文文本
+            </span>
           </template>
-          <el-input v-model="imeText" type="textarea" :rows="3" placeholder="用本地输入法打字，然后发送到远程（逐字符 Unicode keysym）" />
+          <el-input v-model="imeText" type="textarea" :rows="3" placeholder="在这里用本机输入法打好字，再发到远程（远程没有中文输入法时用）" />
           <div class="row mt8" style="justify-content: flex-end">
             <el-button size="small" @click="sendImeViaClipboard">剪贴板粘贴</el-button>
             <el-button size="small" type="primary" :loading="imeSending" :disabled="!imeText" @click="sendImeText">逐字符发送</el-button>
@@ -775,10 +824,16 @@ function copyHud(): void {
 
         <span class="fb-item emerald" style="cursor: pointer" @click="openSftp"><el-icon><Files /></el-icon> 文件传输</span>
 
-        <span class="fb-item" style="cursor: pointer" @click="toggleFullscreen"><el-icon><FullScreen /></el-icon> 全屏</span>
+        <span
+          class="fb-item"
+          :class="ui.windowFullscreen ? 'sky' : ''"
+          style="cursor: pointer"
+          :title="settingsStore.isMac ? '全屏时整屏只有远程桌面。快捷键 ⌃⌘F（F11 被系统的「显示桌面」占用时无效）' : '全屏时整屏只有远程桌面。快捷键 F11'"
+          @click="toggleFullscreen"
+        ><el-icon><FullScreen /></el-icon> {{ ui.windowFullscreen ? '退出全屏' : '全屏' }}</span>
 
         <span
-          v-if="fullscreen"
+          v-if="ui.windowFullscreen"
           class="fb-item"
           :class="toolbarPinned ? 'sky' : ''"
           style="cursor: pointer"
@@ -837,8 +892,8 @@ function copyHud(): void {
       </div>
     </div>
 
-    <!-- HUD -->
-    <div v-if="settingsStore.settings?.showHud" class="hud-footer">
+    <!-- HUD。沉浸全屏时悬在画面底部，和工具条一起在鼠标静止后隐藏，不挡远程的任务栏 -->
+    <div v-if="settingsStore.settings?.showHud" class="hud-footer" :class="{ 'is-hidden': ui.immersive && toolbarHidden }">
       <div class="row" style="flex-wrap: wrap; gap: 8px">
         <span class="hud-pill" style="cursor: pointer" @click="copyHud">
           <el-icon><Connection /></el-icon>

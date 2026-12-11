@@ -512,7 +512,8 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="sftp-drawer" @dragover.prevent="onDragOver" @dragleave="onDragLeave" @drop.prevent="onDrop">
+  <!-- keyboard-local：这个面板开着的时候键盘归应用（里面要输地址、账号），不往远程发。见 vnc/input.ts -->
+  <div class="sftp-drawer keyboard-local" @dragover.prevent="onDragOver" @dragleave="onDragLeave" @drop.prevent="onDrop">
     <div v-if="dragOver" class="sftp-drop-hint">松手加入待上传列表（上传到当前远程目录）</div>
     <div class="sftp-head">
       <span class="strong">文件传输（SFTP）</span>

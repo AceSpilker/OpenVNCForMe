@@ -1,17 +1,19 @@
 /**
- * 远程会话：连接与密码、画面与 HUD、画质 / 缩放 / 只读、组合键 / 宏 / 快捷键录制、中文输入、
- * 截图（保存 / 复制到剪贴板）、屏幕标注、录屏、分辨率（预设 / 自定义 / 跟随窗口）、全屏工具条、
- * 生产环境确认、连接失败对话框、Cmd/Ctrl + K。
+ * 远程会话：连接与密码、画面与 HUD、画质 / 缩放 / 只读、组合键 / 宏 / 快捷键录制、发送中文文本（备用）、
+ * 截图（保存 / 复制到剪贴板）、屏幕标注、录屏、分辨率（预设 / 自定义 / 跟随窗口）、沉浸全屏、滚轮速度、
+ * 键盘直通、生产环境确认、连接失败对话框、Cmd/Ctrl + K。
  */
 import fs from 'node:fs';
 import path from 'node:path';
 import {
   addConnection,
+  canvasCenter,
   closedPort,
   connect,
   connectFromCard,
   openSession,
   recordKeys,
+  recordPointers,
   reloadConnections,
   resizedTo,
   SECRETS_FILE,
@@ -28,6 +30,8 @@ export const title = '远程会话';
 const KEYSYM = { CTRL: 65507, ALT: 65513, SUPER: 65515, SHIFT: 65505, DEL: 65535, R: 114, L: 108, Q: 113, TAB: 65289 };
 /** 出厂预置的组合键条数 */
 const DEFAULT_SHORTCUTS = 9;
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const E = `process.mainModule.require('electron')`;
 
 /** 一次「组合键」发到远程的事件：按下的键、松开的键、是否先全部按下再全部松开 */
 function parseCombo(events) {
@@ -324,8 +328,8 @@ export async function run(t) {
     t.equal(JSON.stringify([first.downs, second.downs]), JSON.stringify([[KEYSYM.R, KEYSYM.SUPER], [KEYSYM.L, KEYSYM.SUPER]]), '宏按顺序发送 win+r、win+l');
     t.equal(events.length, 8, '宏一共 8 个按键事件');
 
-    // 中文输入：逐字符发送
-    await app.click('.session-view .fb-item', { text: '中文输入', exact: true });
+    // 发送中文文本（备用）：逐字符发送。平时不打这里，按键原样进远程、中文由远程的输入法输入
+    await app.click('.session-view .fb-item', { text: '发送中文文本', exact: true });
     await app.type('.el-popper textarea', '你好');
     await app.click('.el-popper button', { text: '逐字符发送', exact: true });
     await waitMessage(app, '已逐字符发送到远程');
@@ -446,21 +450,264 @@ export async function run(t) {
     return `${tab.width}×${tab.height}`;
   });
 
-  await t.test('全屏：工具条自动隐藏、动鼠标出现、可固定', async () => {
+  /** 用例中途失败时也把全屏退掉，不然后面的用例找不到被收起的标签栏 */
+  const leaveFullscreen = async (t) => {
+    if ((await t.main.windowState()).fullscreen) await t.main.eval(`${E}.BrowserWindow.getAllWindows()[0].setFullScreen(false)`);
+  };
+
+  await t.test('全屏：整屏只有远程桌面，工具条自动隐藏、动鼠标出现、可固定', async () => {
     await prepare(t);
     await openSession(t, '会话-带密码');
-    await app.click('.session-view .fb-item', { text: '全屏', exact: true });
-    t.equal((await t.main.windowState()).fullscreen, true, '进入全屏');
-    await app.waitFor(() => document.querySelector('.float-toolbar-wrap') !== null && !document.querySelector('.float-toolbar-wrap').classList.contains('is-hidden'), { label: '工具条先显示' });
-    await app.waitFor(() => document.querySelector('.float-toolbar-wrap').classList.contains('is-hidden'), { timeout: 6000, label: '鼠标静止后工具条收起' });
-    await app.clickAt(640, 400);
-    await app.waitFor(() => !document.querySelector('.float-toolbar-wrap').classList.contains('is-hidden'), { label: '动一下鼠标工具条出现' });
-    await app.click('.session-view .fb-item', { text: '固定工具条', exact: true });
-    await new Promise((resolve) => setTimeout(resolve, 3000));
-    t.expect(!(await app.eval(() => document.querySelector('.float-toolbar-wrap').classList.contains('is-hidden'))), '固定后不应自动隐藏');
-    await app.click('.session-view .fb-item', { text: '全屏', exact: true });
-    t.equal((await t.main.windowState()).fullscreen, false, '退出全屏');
-    return '隐藏 / 唤出 / 固定';
+    try {
+        await app.click('.session-view .fb-item', { text: '全屏', exact: true });
+        t.equal((await t.main.windowState()).fullscreen, true, '进入全屏');
+        const layout = await app.waitFor(
+        () => {
+          if (!document.querySelector('.shell')?.classList.contains('immersive')) return null;
+          const stage = document.querySelector('.canvas-stage');
+          const frame = document.querySelector('.canvas-frame');
+          if (!stage || !frame) return null;
+          const s = stage.getBoundingClientRect();
+          const f = frame.getBoundingClientRect();
+          const round = (r) => [Math.round(r.left), Math.round(r.top), Math.round(r.width), Math.round(r.height)];
+          return {
+            titlebar: !!document.querySelector('.titlebar'),
+            tabbar: !!document.querySelector('.tabbar'),
+            stage: round(s),
+            frame: round(f),
+            viewport: [innerWidth, innerHeight],
+            stagePadding: getComputedStyle(stage).padding,
+            frameRadius: getComputedStyle(frame).borderRadius,
+            frameBorder: getComputedStyle(frame).borderTopWidth,
+            // 远程桌面的宽高比和屏幕不一样时会留黑边，所以只要求有一边贴满
+            fills: f.height >= s.height - 1 || f.width >= s.width - 1,
+            toolbarOverlays: getComputedStyle(document.querySelector('.float-toolbar-wrap')).position,
+          };
+        },
+        { label: '进入沉浸全屏' },
+      );
+      t.equal(layout.titlebar, false, '全屏时标题栏收起');
+      t.equal(layout.tabbar, false, '全屏时标签栏收起');
+      t.equal(JSON.stringify(layout.stage), JSON.stringify([0, 0, layout.viewport[0], layout.viewport[1]]), '画面区域铺满整个窗口');
+      t.equal(layout.stagePadding, '0px', '画面区域不留内边距');
+      t.equal(layout.frameBorder, '0px', '画面没有边框');
+      t.equal(layout.frameRadius, '0px', '画面没有圆角');
+      t.expect(layout.fills, `远程画面应当贴满画面区域至少一边：画面 ${layout.frame}，区域 ${layout.stage}`);
+      t.equal(layout.toolbarOverlays, 'absolute', '工具条悬浮在画面上，不占画面的高度');
+      t.equal(
+        await app.eval(() => getComputedStyle(document.querySelector('.float-toolbar-wrap')).pointerEvents),
+        'none',
+        '工具条外层不挡远程画面（只有工具条本身能点）',
+      );
+      t.equal(
+        await app.eval(() => getComputedStyle(document.querySelector('.float-toolbar')).pointerEvents),
+        'auto',
+        '工具条本身可以点',
+      );
+      await app.waitFor(() => !document.querySelector('.float-toolbar-wrap').classList.contains('is-hidden'), { label: '工具条先显示' });
+      await app.waitFor(() => document.querySelector('.float-toolbar-wrap').classList.contains('is-hidden'), { timeout: 6000, label: '鼠标静止后工具条收起' });
+      await app.clickAt(640, 400);
+      await app.waitFor(() => !document.querySelector('.float-toolbar-wrap').classList.contains('is-hidden'), { label: '动一下鼠标工具条出现' });
+      await app.click('.session-view .fb-item', { text: '固定工具条', exact: true });
+      await sleep(3000);
+      t.expect(!(await app.eval(() => document.querySelector('.float-toolbar-wrap').classList.contains('is-hidden'))), '固定后不应自动隐藏');
+      await app.click('.session-view .fb-item', { text: '退出全屏', exact: true });
+      t.equal((await t.main.windowState()).fullscreen, false, '退出全屏');
+      await app.waitFor(() => !!document.querySelector('.tabbar') && !!document.querySelector('.titlebar'), { label: '退出后标题栏、标签栏回来' });
+      t.equal(await app.eval(() => getComputedStyle(document.querySelector('.float-toolbar-wrap')).position), 'static', '退出后工具条回到文档流里，不再悬浮');
+      return `窗口 ${layout.viewport.join('×')}，画面 ${layout.frame[2]}×${layout.frame[3]}；隐藏 / 唤出 / 固定`;
+    } finally {
+      await leaveFullscreen(t);
+    }
+  });
+
+  await t.test('全屏：用菜单切换后按钮状态同步；「会话」菜单在全屏时切换会话', async () => {
+    await prepare(t);
+    await openSession(t, '会话-带密码');
+    await connect(t, '会话-免密');
+    await waitConnected(app, '会话-免密');
+    try {
+      const isMac = process.platform === 'darwin';
+      // 相当于用应用菜单切到全屏：macOS 另外给了一条 F11 菜单项，直接点它的处理函数
+      // （合成的按键事件走不到系统的菜单快捷键，所以不按键盘，而是调菜单项）
+      const entered = await t.main.eval(`(() => {
+        const E = ${E};
+        const menu = E.Menu.getApplicationMenu();
+        const item = ${isMac} ? menu.getMenuItemById('fullscreen-f11') : null;
+        if (item) { if (item.accelerator !== 'F11') return { ok: false, reason: 'accelerator=' + item.accelerator }; item.click(); return { ok: true, via: 'f11-menu' }; }
+        E.BrowserWindow.getAllWindows()[0].setFullScreen(true);
+        return { ok: true, via: 'direct' };
+      })()`);
+      t.expect(entered.ok, `macOS 的 F11 菜单项：${JSON.stringify(entered)}`);
+      t.equal((await t.main.windowState()).fullscreen, true, `${entered.via === 'f11-menu' ? '菜单里的 F11' : '主进程'}切到全屏`);
+      await app.waitFor(() => document.querySelector('.shell')?.classList.contains('immersive'), { label: '界面进入沉浸全屏' });
+      t.equal(
+        await app.eval(() => Array.from(document.querySelectorAll('.session-view .fb-item')).some((el) => el.textContent.trim() === '退出全屏')),
+        true,
+        '不是用按钮进的全屏，工具条上的按钮也显示「退出全屏」',
+      );
+      // 两个会话都开着：工具条上有「会话」菜单，当前是「会话-免密」
+      const activeName = () => app.eval(() => document.querySelector('#app').__vue_app__.config.globalProperties.$pinia._s.get('sessions').tabBySession(document.querySelector('#app').__vue_app__.config.globalProperties.$pinia._s.get('ui').activeSessionId)?.name);
+      t.equal(await activeName(), '会话-免密', '起点是最后打开的会话');
+      await toolMenu(app, '会话', '会话-带密码');
+      await app.waitFor(() => document.querySelector('#app').__vue_app__.config.globalProperties.$pinia._s.get('ui').activeSessionId === document.querySelector('#app').__vue_app__.config.globalProperties.$pinia._s.get('sessions').tabs.find((item) => item.name === '会话-带密码').sessionId, { label: '切到另一个会话' });
+      t.equal(await activeName(), '会话-带密码', '不退出全屏就切到了另一个会话');
+      t.equal((await t.main.windowState()).fullscreen, true, '切换会话不影响全屏');
+      // 用视图菜单退出：同样要同步到按钮。
+      // macOS 上「进入 / 退出全屏」这一项是系统原生处理的（相当于点绿色的全屏按钮），脚本调不到它的处理函数，
+      // 所以 macOS 上用菜单里的 F11 那一项退出——它和原生那一项做的是同一件事：切换窗口全屏。
+      // Windows / Linux 上这一项按角色生成，处理函数要调用方把「焦点窗口」传进来（菜单真正触发时系统会传）。
+      // 退出有一小段动画，所以每 100 毫秒采一次样，看状态怎么变
+      const exitInfo = await t.main.eval(`(async () => {
+        const E = ${E};
+        const win = E.BrowserWindow.getAllWindows()[0];
+        const menu = E.Menu.getApplicationMenu();
+        if (${isMac}) {
+          menu.getMenuItemById('fullscreen-f11').click();
+        } else {
+          const view = menu.items.find((item) => ['视图', 'View', '查看'].includes(item.label));
+          const item = view.submenu.items.find((one) => one.role === 'togglefullscreen');
+          if (!item) return { error: '视图菜单里没有切换全屏这一项', roles: view.submenu.items.map((one) => one.role ?? one.label) };
+          item.click(null, win, win.webContents);
+        }
+        const samples = [];
+        for (let i = 0; i < 40; i += 1) {
+          await new Promise((resolve) => setTimeout(resolve, 100));
+          samples.push(win.isFullScreen() ? 'F' : '-');
+        }
+        return { samples: samples.join('') };
+      })()`);
+      t.equal(exitInfo.error ?? null, null, `用菜单退出全屏：${JSON.stringify(exitInfo)}`);
+      t.equal(exitInfo.samples.at(-1), '-', `用菜单退出全屏后窗口应不再是全屏（F = 全屏，每 100 毫秒采样一次）：${JSON.stringify(exitInfo)}`);
+      await app.waitFor(() => !!document.querySelector('.tabbar'), { label: '退出后标签栏回来' });
+      t.equal(
+        await app.eval(() => Array.from(document.querySelectorAll('.session-view .fb-item')).some((el) => el.textContent.trim() === '全屏')),
+        true,
+        '按钮文字回到「全屏」',
+      );
+      return `${entered.via === 'f11-menu' ? '菜单 F11 进入' : '主进程进入'}、菜单退出、会话切换`;
+    } finally {
+      await leaveFullscreen(t);
+    }
+  });
+
+  await t.test('滚轮：按滚动幅度换算成格数，滚轮速度设置生效', async () => {
+    await prepare(t);
+    await openSession(t, '会话-免密');
+    await recordPointers(app);
+    const at = await canvasCenter(app);
+    const take = async () => {
+      await sleep(250);
+      const events = await app.eval(() => window.__pointers.splice(0).filter((event) => event[0] & 24));
+      return { up: events.filter((event) => event[0] & 8).length, down: events.filter((event) => event[0] & 16).length };
+    };
+    /** 单独滚一下（和上一次隔着一会儿，算新的一次滚动） */
+    const scroll = async (deltaY) => {
+      await sleep(120);
+      await app.wheel(at.x, at.y, deltaY);
+      return take();
+    };
+    // 鼠标滚轮一格：和以前一样一格
+    t.equal(JSON.stringify(await scroll(100)), JSON.stringify({ up: 0, down: 1 }), '向下滚一格发一格');
+    t.equal(JSON.stringify(await scroll(-100)), JSON.stringify({ up: 1, down: 0 }), '向上滚一格发一格');
+    // 幅度大（鼠标快速滚动带加速度）：按比例多发
+    t.equal((await scroll(350)).down, 3, '一次滚 350 像素发 3 格');
+    // 连着快速滚 3 格：合计 300 像素，一共 3 格
+    await app.wheelBurst(at.x, at.y, [100, 100, 100]);
+    t.equal((await take()).down, 3, '连着快速滚 3 格发 3 格');
+    // 触控板：细碎的小事件按距离累计，20 个 10 像素的事件一共 2 格（以前一个事件一格，是 20 格）
+    await app.wheelBurst(at.x, at.y, Array.from({ length: 20 }, () => 10));
+    t.equal((await take()).down, 2, '触控板 200 像素发 2 格');
+    // 上一次没满一格的余量（50 像素）不带累到下一次：隔一会儿再向上滚一格，还是正好一格
+    await app.wheelBurst(at.x, at.y, [100, 50]);
+    t.equal((await take()).down, 1, '150 像素：1 格，余 50');
+    t.equal(JSON.stringify(await scroll(-100)), JSON.stringify({ up: 1, down: 0 }), '余量不影响换方向之后的格数');
+
+    // 设置里的滚轮速度
+    await updateSettings(t, { scrollSpeed: 3 });
+    await app.waitFor(() => document.querySelector('#app').__vue_app__.config.globalProperties.$pinia._s.get('settings').settings.scrollSpeed === 3, { label: '滚轮速度设成 3' });
+    t.equal((await scroll(100)).down, 3, '速度 3 倍：滚一格发 3 格');
+    t.equal((await scroll(-100)).up, 3, '向上同样是 3 格');
+    await updateSettings(t, { scrollSpeed: 1 });
+    return '一格对一格、按幅度多发、触控板按距离累计、倍速生效';
+  });
+
+  await t.test('键盘直通：点过工具条、选过菜单之后按键照常进远程；输入框和侧边面板里的按键不外发', async () => {
+    await prepare(t);
+    await openSession(t, '会话-免密');
+    await recordKeys(app);
+    const typed = async () => app.eval(() => window.__keys.splice(0).join(','));
+    const center = await canvasCenter(app);
+    // 没有任何元素持有焦点（相当于刚点过一个不可聚焦的地方）：按键直接进远程，不用先点一下远程画面
+    await app.eval(() => document.activeElement?.blur?.());
+    await app.tapKey('a');
+    t.equal(await typed(), '+97,-97', '没有焦点时按键直接进远程');
+    // 点过工具条上的按钮之后（以前焦点会丢，按键不再进远程）
+    await app.click('.session-view .fb-item', { text: '性能', exact: true });
+    t.equal(await app.eval(() => !!document.querySelector('.perf-panel')), true, '按钮本身照常起作用');
+    await app.tapKey('b');
+    t.equal(await typed(), '+98,-98', '点过工具条之后按键照常进远程');
+    await app.click('.session-view .fb-item', { text: '性能', exact: true });
+    // 从下拉菜单里选过一项之后
+    await toolMenu(app, '缩放', '1:1 原始像素');
+    t.equal((await tabSnapshot(app, '会话-免密')).scale, '100%', '菜单项生效');
+    // 不等收起动画：选完菜单项紧接着就敲，按键也应该进远程（菜单淡出的那三百毫秒里不能吞键）
+    await app.tapKey('c');
+    t.equal(await typed(), '+99,-99', '选过下拉菜单之后按键照常进远程');
+    // 选完菜单焦点留在那个下拉的触发器上：在远程里按回车 / 空格照样进远程，不会把刚用过的菜单再弹出来
+    await app.press('Enter');
+    await app.tapKey(' ');
+    t.equal(await typed(), '+65293,-65293,+32,-32', '选完菜单后回车 / 空格进远程');
+    // 菜单收起有几百毫秒动画：等它收完，再确认回车 / 空格没有把它重新弹出来
+    await app.waitFor(() => Array.from(document.querySelectorAll('.el-dropdown-menu__item')).every((el) => !el.getBoundingClientRect().width), { label: '下拉菜单收起' });
+    await sleep(400);
+    t.equal(
+      await app.eval(() => Array.from(document.querySelectorAll('.el-dropdown-menu__item')).some((el) => el.getBoundingClientRect().width > 0)),
+      false,
+      '回车 / 空格没有把菜单弹出来',
+    );
+    await toolMenu(app, '缩放', '自适应窗口');
+    await app.waitFor(() => Array.from(document.querySelectorAll('.el-dropdown-menu__item')).every((el) => !el.getBoundingClientRect().width), { label: '下拉菜单收起' });
+    // 应用自己的输入框：焦点在里面时按键留给输入框
+    await app.click('.titlebar .quick-connect input');
+    await app.tapKey('d');
+    t.equal(await typed(), '', '焦点在应用的输入框里时按键不发给远程');
+    t.equal(await app.eval(() => document.activeElement?.value.slice(-1)), 'd', '这个键留在了输入框里');
+    await app.eval(() => {
+      document.activeElement.value = '';
+      document.activeElement.dispatchEvent(new Event('input', { bubbles: true }));
+      document.activeElement.blur();
+    });
+    // 侧边面板（文件传输）开着、点在面板里：键盘归面板；关掉之后自动回到远程，不用再点远程画面
+    await app.click('.session-view .fb-item', { text: '文件传输', exact: true });
+    await app.waitFor(() => !!document.querySelector('.sftp-drawer'), { label: '文件传输面板打开' });
+    await app.click('.sftp-head .strong');
+    await app.tapKey('e');
+    t.equal(await typed(), '', '面板开着、点在面板里时按键不发给远程');
+    await app.click('.sftp-drawer button[title="关闭"]');
+    await app.waitFor(() => !document.querySelector('.sftp-drawer'), { label: '面板关闭' });
+    await app.tapKey('f');
+    t.equal(await typed(), '+102,-102', '面板关掉之后按键自动回到远程');
+    // 按住一个键的时候焦点去了输入框：松开事件仍然发给远程，远程不会留下按住不放的键
+    const g = { key: 'g', code: 'KeyG', windowsVirtualKeyCode: 71, nativeVirtualKeyCode: 71, modifiers: 0 };
+    await app.input('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...g });
+    await app.click('.titlebar .quick-connect input');
+    await app.input('Input.dispatchKeyEvent', { type: 'keyUp', ...g });
+    t.equal(await typed(), '+103,-103', '按下时发给了远程的键，松开时不管焦点在哪都补发松开');
+    // 用键盘操作应用时，按键归控件：在输入框里按 Tab 切到「闪电连接」按钮，回车是点这个按钮，不发给远程
+    await app.eval(() => document.activeElement?.blur?.());
+    await app.click('.titlebar .quick-connect input');
+    await app.press('Tab');
+    t.equal(await app.eval(() => document.activeElement?.textContent?.trim()), '闪电连接', 'Tab 把焦点移到「闪电连接」按钮');
+    await app.press('Enter');
+    t.equal(await waitMessage(app, '请输入 地址:端口'), true, '回车点动了按钮（输入框是空的，弹出提示）');
+    t.equal(await typed(), '', '键盘操作控件时的回车不发给远程');
+    await waitMessagesCleared(app);
+    // 鼠标点回远程画面之后，打字回到远程
+    await app.clickAt(center.x, center.y);
+    await app.tapKey('i');
+    t.equal(await typed(), '+105,-105', '点一下远程画面之后按键回到远程');
+    return '工具条 / 菜单之后照常进远程，输入框与面板不外发，松开不丢';
   });
 
   await t.test('多标签：切换、画质各自独立', async () => {

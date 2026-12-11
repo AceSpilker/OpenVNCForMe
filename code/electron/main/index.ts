@@ -1,4 +1,4 @@
-import { BrowserWindow, Menu, app, nativeImage, session } from 'electron';
+import { BrowserWindow, Menu, app, nativeImage, screen, session } from 'electron';
 import * as path from 'node:path';
 import type { BackendConfig } from '../../shared/electron';
 import { registerIpc } from './ipc';
@@ -108,7 +108,17 @@ function buildAppMenu(): void {
     { role: 'zoomIn' },
     { role: 'zoomOut' },
     { type: 'separator' },
-    { role: 'togglefullscreen' },
+    // 切换窗口全屏。默认快捷键：Windows / Linux 是 F11，macOS 是 ⌃⌘F。
+    // 全屏时界面上只留远程桌面：窗口状态由 window.ts 通过 app:fullscreen-changed 通知渲染进程
+    { role: 'togglefullscreen', label: isMac ? '进入 / 退出全屏' : '全屏' },
+    // macOS 再给一条 F11：默认被系统的「显示桌面」占用，要在「系统设置 → 键盘 → 键盘快捷键 → 调度中心」里
+    // 关掉那个快捷键之后才生效；标准的 ⌃⌘F 随时可用。带 id，端到端测试按它找到这一项
+    ...(isMac
+      ? ([
+          { type: 'separator' },
+          { id: 'fullscreen-f11', label: '全屏（F11）', accelerator: 'F11', click: toggleFullScreenFromMenu },
+        ] as Electron.MenuItemConstructorOptions[])
+      : []),
   ];
   const template: Electron.MenuItemConstructorOptions[] = [
     ...(isMac ? ([{ role: 'appMenu' }] as Electron.MenuItemConstructorOptions[]) : []),
@@ -121,6 +131,15 @@ function buildAppMenu(): void {
     { role: 'windowMenu', label: '窗口' },
   ];
   Menu.setApplicationMenu(Menu.buildFromTemplate(template));
+}
+
+/**
+ * 菜单里的 F11（macOS）：和「进入 / 退出全屏」是同一个动作。
+ * 窗口状态的变化由 window.ts 通过 enter-full-screen / leave-full-screen 广播给渲染进程，这里只负责切换。
+ */
+function toggleFullScreenFromMenu(): void {
+  const win = getMainWindow();
+  if (win) win.setFullScreen(!win.isFullScreen());
 }
 
 function setupPermissionHandlers(): void {
@@ -328,7 +347,9 @@ async function runSmokeTest(win: BrowserWindow): Promise<void> {
     ]);
     rendererReady = true;
     const m = /:([0-9]{2,5})/.exec(cfg.baseUrl);
-    console.log(`[smoke] ok port=${m ? m[1] : '未知'}`);
+    // 窗口开在哪块屏幕上也报出来：冒烟窗口按约定只开在副屏上
+    const onScreen = screen.getDisplayMatching(win.getBounds()).id === screen.getPrimaryDisplay().id ? 'primary' : 'secondary';
+    console.log(`[smoke] ok port=${m ? m[1] : '未知'} display=${onScreen}`);
     if (SMOKE_TARGET) await smokeConnect(win);
     await stopSidecar(1_000);
     app.exit(0);

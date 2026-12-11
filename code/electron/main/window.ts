@@ -5,7 +5,7 @@ import { errText, log } from './logger';
 import { appIconPath, isDev, preloadPath, rendererIndexHtml } from './paths';
 
 /**
- * 主窗口：尺寸、安全 webPreferences、加载 dev/prod 入口、
+ * 主窗口：开在哪块屏幕上（OPENVNC_DISPLAY）、尺寸、安全 webPreferences、加载 dev/prod 入口、
  * 窗口状态持久化（userData/window-state.json）、关闭行为（托盘/退出/询问）。
  * 冒烟模式（OPENVNC_SMOKE=1）不持久化窗口状态。
  */
@@ -26,6 +26,61 @@ const DEFAULT_HEIGHT = 820;
 const MIN_WIDTH = 960;
 const MIN_HEIGHT = 640;
 const SAVE_DELAY_MS = 600;
+
+/**
+ * 窗口开在哪块屏幕上，由环境变量 OPENVNC_DISPLAY 指定：
+ *   - 不设置：日常使用。位置和大小按上次保存的窗口状态恢复。
+ *   - secondary：副屏。窗口开在第一块不是主屏的屏幕上（保存的位置还在那块屏上就恢复，否则居中）；
+ *     机器上只有一块屏幕时直接报错退出，不退回到主屏幕。
+ *     自动化测试和冒烟测试用这个：它们会弹窗口、切全屏、发按键，不能去打扰正在用主屏幕的人。
+ *   - primary：强制开在主屏（保存的位置不在主屏上时居中）。
+ */
+type DisplayChoice = 'saved' | 'primary' | 'secondary';
+
+function requestedDisplay(): DisplayChoice {
+  const value = (process.env.OPENVNC_DISPLAY ?? '').trim().toLowerCase();
+  if (value === '' || value === 'saved') return 'saved';
+  if (value === 'primary' || value === 'secondary') return value;
+  throw new Error(`环境变量 OPENVNC_DISPLAY 只认 primary 或 secondary，收到的是「${value}」`);
+}
+
+/** 第一块不是主屏的屏幕；没有就抛错（调用方让程序退出，不在主屏上将就着开） */
+function secondaryDisplay(): Electron.Display {
+  const primaryId = screen.getPrimaryDisplay().id;
+  const display = screen.getAllDisplays().find((item) => item.id !== primaryId);
+  if (!display) {
+    throw new Error('要求把窗口开在副屏上（OPENVNC_DISPLAY=secondary），但这台机器只有一块屏幕。为了不打扰正在用主屏幕的人，程序不启动。');
+  }
+  return display;
+}
+
+/**
+ * 窗口最初的位置和大小。
+ * 日常使用按保存的状态恢复；指定了屏幕时，窗口必须待在那块屏幕上：
+ * 保存的位置还完整落在它的工作区里就照常恢复（要求窗口在这块屏上，不等于不记得用户放的位置），
+ * 否则居中开在工作区里。大小都不超过工作区。
+ */
+function initialBounds(state: WindowState | null): { x?: number; y?: number; width: number; height: number } {
+  const choice = requestedDisplay();
+  const width = state?.width ?? DEFAULT_WIDTH;
+  const height = state?.height ?? DEFAULT_HEIGHT;
+  if (choice === 'saved') return { x: state?.x, y: state?.y, width, height };
+  const display = choice === 'secondary' ? secondaryDisplay() : screen.getPrimaryDisplay();
+  const area = display.workArea;
+  const fittedWidth = Math.min(width, area.width);
+  const fittedHeight = Math.min(height, area.height);
+  const x = state?.x;
+  const y = state?.y;
+  if (x !== undefined && y !== undefined && x >= area.x && y >= area.y && x + fittedWidth <= area.x + area.width && y + fittedHeight <= area.y + area.height) {
+    return { x, y, width: fittedWidth, height: fittedHeight };
+  }
+  return {
+    x: area.x + Math.floor((area.width - fittedWidth) / 2),
+    y: area.y + Math.floor((area.height - fittedHeight) / 2),
+    width: fittedWidth,
+    height: fittedHeight,
+  };
+}
 
 let mainWindow: BrowserWindow | null = null;
 let smokeMode = false;
@@ -160,14 +215,15 @@ export async function ensureMainWindow(): Promise<BrowserWindow> {
   if (existing) return existing;
 
   const state = smokeMode ? null : loadWindowState();
-  const width = state?.width ?? DEFAULT_WIDTH;
-  const height = state?.height ?? DEFAULT_HEIGHT;
+  // 指定了屏幕（测试 / 冒烟）时不恢复「最大化 / 全屏」：窗口先按普通大小出现在那块屏幕上
+  const pinned = (process.env.OPENVNC_DISPLAY ?? '').trim() !== '';
+  const bounds = initialBounds(state);
 
   const win = new BrowserWindow({
-    width,
-    height,
-    x: state?.x,
-    y: state?.y,
+    width: bounds.width,
+    height: bounds.height,
+    x: bounds.x,
+    y: bounds.y,
     minWidth: MIN_WIDTH,
     minHeight: MIN_HEIGHT,
     show: false,
@@ -188,7 +244,7 @@ export async function ensureMainWindow(): Promise<BrowserWindow> {
   });
 
   mainWindow = win;
-  log('window', `主窗口已创建（smoke=${smokeMode}）`);
+  log('window', `主窗口已创建（smoke=${smokeMode}，位置 ${bounds.x},${bounds.y}，大小 ${bounds.width}×${bounds.height}）`);
 
   // 关闭行为：tray=隐藏到托盘；ask=交给渲染进程确认；quit=直接退出
   win.on('close', (event) => {
@@ -213,8 +269,8 @@ export async function ensureMainWindow(): Promise<BrowserWindow> {
   });
 
   win.on('ready-to-show', () => {
-    if (state?.maximized) win.maximize();
-    if (state?.fullscreen) win.setFullScreen(true);
+    if (!pinned && state?.maximized) win.maximize();
+    if (!pinned && state?.fullscreen) win.setFullScreen(true);
     win.show();
     win.focus();
   });

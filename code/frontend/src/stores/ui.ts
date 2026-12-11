@@ -3,7 +3,7 @@
  * 弹窗采用 Promise 模式：openDialog() 返回 Promise，由 DialogHost 组件渲染并 resolve。
  */
 import { defineStore } from 'pinia';
-import { reactive, ref } from 'vue';
+import { computed, reactive, ref } from 'vue';
 import type { ConnectionInput, EnvType } from '@shared/protocol';
 
 export type MainView = 'connections' | 'settings' | 'wall' | 'session';
@@ -54,6 +54,13 @@ export const useUiStore = defineStore('ui', () => {
   const sftpSessionId = ref<string | null>(null);
   /** 锁屏遮罩 */
   const locked = ref(false);
+  /**
+   * 窗口是不是全屏。以主进程通知的为准（应用菜单的 F11 / ⌃⌘F、系统的绿色按钮、工具条上的按钮都能切换），
+   * 不由哪个按钮自己记：否则用菜单切了全屏，按钮上的文字还是旧的。
+   */
+  const windowFullscreen = ref(false);
+  /** 沉浸全屏：窗口全屏，而且正停在一个会话上。这时界面上只留远程桌面，标题栏、标签栏都收起 */
+  const immersive = computed(() => windowFullscreen.value && view.value === 'session' && activeSessionId.value !== null);
   /** 分屏墙 */
   const wallConnections = ref<number[]>([]);
   const wallLayout = ref<'1x2' | '2x2' | '3x3'>('2x2');
@@ -113,6 +120,8 @@ export const useUiStore = defineStore('ui', () => {
     connectionDrawer,
     sftpSessionId,
     locked,
+    windowFullscreen,
+    immersive,
     wallConnections,
     wallLayout,
     switchView,

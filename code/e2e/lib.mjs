@@ -417,9 +417,31 @@ export class App {
     return hit;
   }
 
-/** 只把鼠标移到某个坐标，不点击（提示条在鼠标停着不放时会暂停自动消失，读数前先把鼠标挪开） */
+  /** 只把鼠标移到某个坐标，不点击（提示条在鼠标停着不放时会暂停自动消失，读数前先把鼠标挪开） */
   async moveTo(x, y) {
     await this.input('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y, button: 'none', buttons: 0 });
+  }
+
+  /** 在某个位置滚一下滚轮（像素；deltaY 为正向下滚）。两次调用之间记得留出间隔：靠得近会被当成同一次滚动 */
+  async wheel(x, y, deltaY, deltaX = 0) {
+    await this.input('Input.dispatchMouseEvent', { type: 'mouseWheel', x, y, deltaX, deltaY, button: 'none', buttons: 0 });
+  }
+
+  /** 连着滚几下、中间不等（模拟触控板或快速滚动：事件挨得很近，属于同一次滚动） */
+  async wheelBurst(x, y, deltas) {
+    await this.eval(() => {
+      window.__e2eSyntheticInput = true;
+    });
+    try {
+      for (const deltaY of deltas) {
+        this.ch.send('Input.dispatchMouseEvent', { type: 'mouseWheel', x, y, deltaX: 0, deltaY, button: 'none', buttons: 0 });
+      }
+      await sleep(60);
+    } finally {
+      await this.eval(() => {
+        window.__e2eSyntheticInput = false;
+      }).catch(() => undefined);
+    }
   }
 
   /** 双击元素中心（进入目录这类操作） */
@@ -752,6 +774,22 @@ export class Main {
     })()`);
   }
 
+  /** 主窗口开在哪块屏幕上：secondary 表示不是主屏的那块（副屏） */
+  windowDisplay() {
+    return this.eval(`(() => {
+      const E = ${E};
+      const win = E.BrowserWindow.getAllWindows()[0];
+      const display = E.screen.getDisplayMatching(win.getBounds());
+      return {
+        secondary: display.id !== E.screen.getPrimaryDisplay().id,
+        bounds: display.bounds,
+        workArea: display.workArea,
+        window: win.getBounds(),
+        displays: E.screen.getAllDisplays().length,
+      };
+    })()`);
+  }
+
   /** 像用户点红色关闭按钮一样关窗口（走 close 事件） */
   closeWindow() {
     return this.eval(`(() => { const win = ${E}.BrowserWindow.getAllWindows()[0]; if (win) win.close(); return true; })()`);
@@ -810,6 +848,24 @@ function tcpOpen(port) {
   });
 }
 
+/** 每个测试服务端的输出流，按名字复用（重启后的同名服务端接着写同一个文件） */
+const serverLogs = new Map();
+
+/**
+ * 测试服务端的输出另外落一份盘：<系统临时目录>/openvnc-e2e/server-logs/<名字>.log。
+ * 服务端的报错平时只在它启动失败时才打印；用例中途失败后，回头还能看到它当时报了什么。
+ */
+function serverLog(label) {
+  let stream = serverLogs.get(label);
+  if (!stream) {
+    const dir = path.join(os.tmpdir(), 'openvnc-e2e', 'server-logs');
+    fs.mkdirSync(dir, { recursive: true });
+    stream = fs.createWriteStream(path.join(dir, `${label.replace(/[^\u4e00-\u9fa5A-Za-z0-9]+/g, '-')}.log`), { flags: 'a' });
+    serverLogs.set(label, stream);
+  }
+  return stream;
+}
+
 /**
  * 启动一个 Python 测试服务端并等它就绪。
  * 给出 port 时等到端口可以连通为止；否则等它在 stdout 打出 {"type":"ready"} 行。
@@ -823,8 +879,11 @@ export async function startPython(args, { cwd = path.join(CODE_ROOT, 'backend'),
   );
   const child = spawn(python, ['-W', 'ignore', ...args], { cwd, stdio: ['ignore', 'pipe', 'pipe'] });
   let output = '';
+  const log = serverLog(label);
+  log.write(`\n===== ${new Date().toISOString()} 启动（pid ${child.pid}）=====\n`);
   const note = (chunk) => {
     output += chunk;
+    log.write(chunk);
   };
   child.stdout.setEncoding('utf8');
   child.stderr.setEncoding('utf8');

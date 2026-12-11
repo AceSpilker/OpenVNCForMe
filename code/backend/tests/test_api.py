@@ -203,10 +203,12 @@ async def test_templates(client: httpx.AsyncClient):
 async def test_settings_roundtrip(client: httpx.AsyncClient):
     settings = (await client.get("/api/settings")).json()
     assert settings["defaultQuality"] == "auto" and settings["fpsCap"] == 30 and isinstance(settings["shortcuts"], list)
-    saved = await client.put("/api/settings", json={"accent": "emerald", "fpsCap": 24, "macros": [{"name": "m", "keys": ["ctrl+c"]}]})
+    assert settings["scrollSpeed"] == 1, "滚轮速度默认一格对一格"
+    saved = await client.put("/api/settings", json={"accent": "emerald", "fpsCap": 24, "scrollSpeed": 3, "macros": [{"name": "m", "keys": ["ctrl+c"]}]})
     assert saved.status_code == 200 and saved.json()["accent"] == "emerald" and saved.json()["fpsCap"] == 24
+    assert saved.json()["scrollSpeed"] == 3
     assert saved.json()["defaultQuality"] == "auto", "部分更新不应清掉其他设置"
-    for bad in ({"nope": 1}, {"accent": "neon"}, {"fpsCap": 0}, {"autoUpdate": "yes"}):
+    for bad in ({"nope": 1}, {"accent": "neon"}, {"fpsCap": 0}, {"autoUpdate": "yes"}, {"scrollSpeed": 0}, {"scrollSpeed": 11}, {"scrollSpeed": "3"}):
         response = await client.put("/api/settings", json=bad)
         assert response.status_code == 422, bad
 

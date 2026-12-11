@@ -221,7 +221,11 @@ export function waitConnected(app, name, timeout = 20000) {
         .querySelector('#app')
         .__vue_app__.config.globalProperties.$pinia._s.get('sessions')
         .tabs.find((item) => item.name === label);
-      return tab && tab.status === 'connected' && tab.stats.frontFps > 0 ? JSON.parse(JSON.stringify(tab)) : null;
+      // 「出画面」要看当前这次连接的 firstFrameAt：帧率统计在重连时不清零，上一段连接的数字还在，
+      // 只看它的话，新连接刚建立、一帧都没到就会被当成就绪（firstFrameAt 这时还是 0）
+      return tab && tab.status === 'connected' && tab.firstFrameAt > 0 && tab.stats.frontFps > 0
+        ? JSON.parse(JSON.stringify(tab))
+        : null;
     },
     { timeout, interval: 250, label: `会话「${name}」连上并出画面` },
     name,
@@ -279,6 +283,42 @@ export async function recordKeys(app) {
     }
     window.__keys.length = 0;
     window.__patchKeys();
+  });
+}
+
+/**
+ * 记录发给远程的指针事件（挂在会话的 WS 客户端上）：每条是 [掩码, x, y]。
+ * 掩码里 8 / 16 是滚轮向上 / 向下按住，0 是松开。
+ */
+export async function recordPointers(app) {
+  await app.eval(() => {
+    if (!window.__pointers) {
+      window.__pointers = [];
+      window.__patchPointers = () => {
+        const sessions = document.querySelector('#app').__vue_app__.config.globalProperties.$pinia._s.get('sessions');
+        for (const tab of sessions.tabs) {
+          const ws = sessions.runtimeOf(tab.sessionId)?.ws;
+          if (ws && !ws.__pointersRecorded) {
+            ws.__pointersRecorded = true;
+            const send = ws.sendPointer.bind(ws);
+            ws.sendPointer = (mask, x, y) => {
+              window.__pointers.push([mask, x, y]);
+              return send(mask, x, y);
+            };
+          }
+        }
+      };
+    }
+    window.__pointers.length = 0;
+    window.__patchPointers();
+  });
+}
+
+/** 远程画布中心的屏幕坐标（鼠标、滚轮事件用） */
+export function canvasCenter(app) {
+  return app.eval(() => {
+    const rect = document.querySelector('.session-view .remote-canvas').getBoundingClientRect();
+    return { x: Math.round(rect.left + rect.width / 2), y: Math.round(rect.top + rect.height / 2) };
   });
 }
 

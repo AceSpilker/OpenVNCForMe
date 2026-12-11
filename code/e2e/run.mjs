@@ -12,9 +12,11 @@
  *   npm run e2e -- --only 局域网  只跑名字里带「局域网」的用例（也匹配用例所在的分组名，比如 --only 远程会话）
  *   E2E_ENGINE=1 npm run e2e    后端改用 dist 里打包好的引擎（默认用 backend/.venv 里的 Python，改动即时生效）
  *   E2E_SLOW=2 npm run e2e      把所有等待时间放宽到 2 倍（不写的话按启动时的系统负载自动放宽，机器空闲时是 1 倍）
+ *   E2E_DISPLAY=primary npm run e2e   允许测试窗口开在主屏上。默认只开在副屏：测试会弹窗口、切全屏、发按键，
+ *                                     不能打扰正在用主屏幕的人；机器上没有副屏时应用直接报错退出，不会在主屏上将就着开
  *
  * 端口 5900 在 macOS 上是系统自带的「屏幕共享」，这里绝不使用。
- * 测试期间应用窗口会真实出现在屏幕上。窗口里只响应测试驱动派发的鼠标键盘操作（shieldUserInput 有自检），
+ * 测试期间应用窗口会真实出现在副屏上。窗口里只响应测试驱动派发的鼠标键盘操作（shieldUserInput 有自检），
  * 桌面上有人点它、敲键盘都不会打乱界面状态；窗口被别的窗口盖住也不影响（启动时关掉了「被遮挡就降速」）。
  */
 import { execFileSync } from 'node:child_process';
@@ -87,6 +89,12 @@ class Tester {
       });
     } catch {
       /* 应用可能已经退出 */
+    }
+    // 上一个用例中途失败时，可能把测试服务端停在了半路（停了还没来得及重启）。
+    // 不恢复的话，后面每个要连主机的用例都会连锁失败，把真正的问题淹掉。已经在跑的不动。
+    if (this.servers) {
+      await this.servers.startVnc().catch(() => undefined);
+      await this.servers.startVncAuth().catch(() => undefined);
     }
   }
 
@@ -255,12 +263,29 @@ async function startApp() {
   const cdpPort = await reservePort();
   const inspectPort = await reservePort();
   const useEngine = process.env.E2E_ENGINE === '1';
-  const env = useEngine && fs.existsSync(ENGINE) ? { OPENVNC_ENGINE: ENGINE } : {};
-  console.log(`[e2e] 后端：${useEngine ? (env.OPENVNC_ENGINE ? '打包引擎' : '没有打包引擎，回退到 Python') : '开发虚拟环境里的 Python'}`);
+  // 测试窗口只开在副屏上（主屏幕有人在工作）。只有一块屏幕的环境（比如 CI）要用 E2E_DISPLAY=primary 明确放开
+  const display = process.env.E2E_DISPLAY ?? 'secondary';
+  const env = { OPENVNC_DISPLAY: display };
+  if (useEngine && fs.existsSync(ENGINE)) env.OPENVNC_ENGINE = ENGINE;
+  console.log(`[e2e] 后端：${useEngine ? (env.OPENVNC_ENGINE ? '打包引擎' : '没有打包引擎，回退到 Python') : '开发虚拟环境里的 Python'}；窗口：${display === 'secondary' ? '副屏' : display}`);
   if (SLOW > 1.05) console.log(`[e2e] 机器繁忙：等待时间放宽到 ${SLOW.toFixed(1)} 倍`);
   appProc = await launchApp({ userDataDir: path.join(TMP, 'userdata'), cdpPort, inspectPort, env });
-  t.main = await connectMain(inspectPort);
-  t.app = await connectRenderer(cdpPort);
+  // 应用可能在窗口出现之前就报错退出（比如要求开在副屏但只有一块屏幕）：不用干等调试端口超时
+  const died = new Promise((_, reject) => {
+    appProc.child.once('exit', (code) => {
+      const tail = fs.existsSync(appProc.logFile) ? fs.readFileSync(appProc.logFile, 'utf8').trim().split('\n').slice(-6).join('\n') : '';
+      reject(new Error(`应用启动时就退出了（退出码 ${code}）${tail ? `：\n${tail}` : ''}`));
+    });
+  });
+  died.catch(() => undefined); // 没出错时不让这个 Promise 变成「未处理的拒绝」
+  t.main = await Promise.race([connectMain(inspectPort), died]);
+  t.app = await Promise.race([connectRenderer(cdpPort), died]);
+  // 窗口已经创建：核对它确实开在要求的那块屏幕上
+  const where = await t.main.windowDisplay();
+  if (display === 'secondary' && !where.secondary) {
+    throw new Error(`测试窗口没有开在副屏上：${JSON.stringify(where)}。按约定测试窗口只能开在副屏，本次运行中止。`);
+  }
+  console.log(`[e2e] 窗口开在${where.secondary ? '副屏' : '主屏'} ${where.workArea.width}×${where.workArea.height}（共 ${where.displays} 块屏幕）`);
   await t.app.waitFor(() => window.__ovncReady === true, { timeout: 60_000, label: '应用就绪' });
   await t.main.patchDialogs(t.env.saveDir);
   await t.main.patchMenus();

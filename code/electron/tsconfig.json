@@ -1,0 +1,23 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "lib": ["ES2022"],
+    "module": "CommonJS",
+    "moduleResolution": "Node",
+    "rootDir": "..",
+    "outDir": "../dist-electron",
+    "strict": true,
+    "sourceMap": true,
+    "esModuleInterop": true,
+    "forceConsistentCasingInFileNames": true,
+    "skipLibCheck": true,
+    "noUnusedLocals": false,
+    "useUnknownInCatchVariables": true,
+    "types": ["node"]
+  },
+  "include": [
+    "main/**/*.ts",
+    "preload/**/*.ts",
+    "../shared/electron.ts"
+  ]
+}

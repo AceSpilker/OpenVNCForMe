@@ -1,0 +1,28 @@
+# 换行符统一：仓库里一律存 LF，检出时也不转换。
+# 这样在 Windows 上检出（GitHub Actions 的 windows-2025 / windows-11-arm，以及开发者自己的电脑）
+# 拿到的文件和 macOS / Linux 上逐字节一致，多行字符串、锁文件、给 shell 用的脚本都不会因为 CRLF 出问题。
+* text=auto eol=lf
+
+# Windows 批处理必须用 CRLF，否则 goto / 标签在某些情况下会出错
+*.bat text eol=crlf
+*.cmd text eol=crlf
+
+# 二进制文件：不做换行符转换
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.webp binary
+*.ico binary
+*.icns binary
+*.woff binary
+*.woff2 binary
+*.ttf binary
+*.otf binary
+*.pdf binary
+*.zip binary
+*.dmg binary
+*.exe binary
+*.dll binary
+*.node binary
+*.blockmap binary

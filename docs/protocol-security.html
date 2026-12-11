@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>协议引擎、性能与安全 · OpenVNCForMe 文档</title>
+<link rel="stylesheet" href="doc.css?v=2">
+</head>
+<body>
+<main class="doc">
+
+  <h1>协议引擎、性能与安全设计</h1>
+  <p class="lead">深入规范 Python RFB 3.8 协议引擎的编码协商、低延迟渲染管线、跨平台键位映射以及多层次端到端安全防线。</p>
+
+  <h2>RFB 3.8 协议与编码优先级</h2>
+  <p>客户端遵循 RFC 6143（RFB 3.8，向下兼容 3.3 / 3.7），认证方式默认是<strong>「自动」</strong>：按服务端给出的顺序选第一个本客户端支持的类型（与 noVNC 一致），避免「服务端不要密码、连接里却写死密码认证」这类对不上的情况；明文传输账号密码的 VeNCrypt Plain 任何情况下都不接受。编码顺序是固定的偏好：ZRLE → Tight → Hextile → Raw。</p>
+
+  <table>
+    <thead>
+      <tr><th>编码类型</th><th>协议编号</th><th>适用场景</th><th>本客户端策略</th></tr>
+    </thead>
+    <tbody>
+      <tr><td><strong>CopyRect</strong></td><td><code>1</code></td><td>窗口拖动、页面滚动</td><td>始终最高优先级开启，直接复用本地帧缓存区域，极省带宽。</td></tr>
+      <tr><td><strong>Tight</strong></td><td><code>7</code></td><td>通用办公、跨公网</td><td>第二选择；按画质档位带 JPEG 质量（1–9）。TightPNG（<code>-260</code>）未实现。</td></tr>
+      <tr><td><strong>ZRLE</strong></td><td><code>16</code></td><td>文字终端、IDE 代码界面</td><td>默认首选：无损，文字锐利，解码稳定。</td></tr>
+      <tr><td><strong>Hextile / Raw</strong></td><td><code>5 / 0</code></td><td>极速局域网、兼容老旧服务端</td><td>作为兜底编码，保证 100% 服务端兼容性。</td></tr>
+      <tr><td><strong>Pseudo-Encodings</strong></td><td><code>-223 / -224 / -307 / -308</code></td><td>桌面尺寸 / 结束标记 / 桌面名称 / 扩展桌面尺寸</td><td>开启 DesktopSize、LastRect、DesktopName 与 ExtendedDesktopSize。鼠标形状（Cursor）与 ContinuousUpdates 未实现。</td></tr>
+    </tbody>
+  </table>
+
+  <h2>低延迟渲染与自适应带宽</h2>
+  <div class="diagram">
+    <div class="dg-layer">
+      <div class="dg-tag dg-t-green">后端解码</div>
+      <div class="dg-layer-body">
+        <div class="dg-row">
+          <div class="dg-box dg-c-green"><b>RFB Socket 读取</b><span>asyncio 非阻塞收包</span></div>
+          <div class="dg-h"><i>拆帧</i></div>
+          <div class="dg-box dg-c-green"><b>脏矩形合并</b><span>帧合并防积压</span></div>
+          <div class="dg-h"><i>二进制 WS</i></div>
+          <div class="dg-box dg-c-violet"><b>Web Worker 解码</b><span>createImageBitmap</span></div>
+          <div class="dg-h"><i>rAF 绘制</i></div>
+          <div class="dg-box dg-c-blue"><b>Canvas / WebGL</b><span>高分屏清晰渲染</span></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <ul>
+    <li><strong>不积压</strong>：每一路会话同一时刻最多只有一个 <code>FramebufferUpdateRequest</code> 在途，收到这一帧之后才按帧率上限节流并请求下一帧，画面永远不会越积越多。前端每渲染完一帧会回一条确认，只用来统计「渲染回执」耗时。</li>
+    <li><strong>动态画质自适应</strong>：「智能自适应」档下，后端看「请求画面到收到画面」的耗时。画面在连续变化、而这一耗时持续超过 300 ms 时，降到 16 位色的省流像素格式；持续低于 80 ms 时再升回来。只统计画面正在变化的帧，桌面静止时偶尔等得久不算慢，不会误降。</li>
+    <li><strong>高分屏与缩放</strong>：画布的内部分辨率始终等于远程分辨率，显示大小按缩放模式用 CSS 缩放（自适应、1:1、铺满），鼠标坐标按实际显示尺寸反算回远程坐标。</li>
+  </ul>
+
+  <h2>跨平台键位映射与中文输入</h2>
+  <table>
+    <thead>
+      <tr><th>本地 → 远程组合</th><th>默认键位策略</th><th>特殊处理</th></tr>
+    </thead>
+    <tbody>
+      <tr><td><strong>macOS → Windows / Linux</strong></td><td>提供「办公模式（Cmd ↔ Ctrl）」与「原生模式（Cmd ↔ Win/Super）」一键切换</td><td>拦截本地 <code>Cmd+W / Cmd+Q / Cmd+Tab</code> 仅在全屏捕获时透传，避免误关客户端。</td></tr>
+      <tr><td><strong>Windows → macOS</strong></td><td><code>Ctrl ↔ Cmd</code> 可选互换，<code>Alt ↔ Option</code></td><td>原生兼容 macOS 屏幕共享（ARD 认证与 Apple 键码）。</td></tr>
+      <tr><td><strong>中文输入法（IME）</strong></td><td>优先剪贴板同步 + 快捷「中文发送框」</td><td>按下快捷键呼出轻量悬浮输入框，本地流畅拼写中文后一键以 Unicode KeySym 或剪贴板注入远程。</td></tr>
+    </tbody>
+  </table>
+
+  <h2>端到端安全防线</h2>
+  <ul>
+    <li><strong>传输层加密</strong>：
+      <ul>
+        <li>原生支持 <strong>VeNCrypt（TLSVnc / X509Vnc）</strong>，支持自签名证书指纹首次信任（TOFU）与证书变更强告警。</li>
+        <li>原生内置 <strong>SSH 隧道</strong>（<code>asyncssh</code>），将明文 RFB 流量完全封装在 SSH2 加密通道内，无需公网暴露 5900 端口。</li>
+      </ul>
+    </li>
+    <li><strong>凭据零明文落盘</strong>：SQLite 数据库中绝不存储 VNC 密码、SSH 密码或私钥口令；全部通过操作系统安全存储（macOS Keychain / Windows Credential Manager）加密托管。</li>
+    <li><strong>应用主密码与自动锁屏</strong>：用户可选开启应用主密码（主密码以 scrypt 哈希保存在本地，忘记后无法找回；加密备份用 scrypt 派生密钥 + AES-256-GCM），空闲超时后自动模糊画面并锁定操作，防止离开工位时被他人操作生产主机。</li>
+    <li><strong>最小权限与审计</strong>：本地 Python 服务仅绑定 <code>127.0.0.1</code> 且强制一次性 Token 校验；每次连接的起止时间、目标地址、文件传输清单均写入本地审计日志。</li>
+  </ul>
+
+  <div class="callout warn">
+<strong>实现说明：切换像素格式的时机</strong>RFB 协议规定，只有在客户端<strong>没有</strong>等待画面更新的时候才能发 <code>SetPixelFormat</code>。否则正在路上的那一帧可能已经是新格式，解码会错位。所以切换画质时如果恰好有更新请求在途，客户端会等这一帧收完再换格式。另外，服务端提供的认证类型里本客户端一个都不支持时，错误信息会把<strong>服务端提供了什么</strong>和<strong>连接里设置的是什么</strong>都写出来，方便对照修改。</div>
+
+  <div class="callout note">
+<strong>实现说明：证书策略与 SSH 私钥</strong>证书策略有两档。「警告并确认」：服务端证书不是系统信任的证书链签发的时，首次连接弹出 SHA-256 指纹让用户核对，确认后记住；之后证书变了会强告警，必须再次确认。「严格拒绝」：只接受系统信任的证书链签发的证书，其余一律连不上，界面上没有「信任并继续」，只说明原因（含证书校验没通过的具体原因），想连自签名证书要先换成「警告并确认」。SSH 私钥支持 PEM 和 OpenSSH 两种格式，<code>ssh-keygen</code> 默认生成的带口令私钥也能用：建隧道时把口令填在「SSH 密码」一栏（那一格同时用于登录密码和私钥口令），口令不对会弹窗让用户补；文件传输的登录表单里有单独的「私钥口令」，勾上「记住密码」后和登录密码一样存进系统钥匙串。多跳时每一跳可以用 <code>user@host:port</code> 指定各自的账号，但密码和私钥是整套跳板共用的一份。跳板机的主机密钥同样是首次信任并记住，之后变了就拒绝。</div>
+
+
+</main>
+<script src="doc-helper.js"></script>
+</body>
+</html>

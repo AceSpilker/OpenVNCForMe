@@ -1,0 +1,120 @@
+/* ============================================================
+ * OpenVNCForMe 设计令牌 —— 晴空多层次浅色系
+ * 主题色通过 <html data-accent="..."> 切换，同时覆盖 Element Plus 主色变量。
+ * ============================================================ */
+
+:root {
+  /* 画布与层次 */
+  --ov-bg: #f4f7fb;
+  --ov-surface: #ffffff;
+  --ov-surface-2: #f8fafc;
+  --ov-border: #e2e8f0;
+  --ov-border-soft: #e6ecf5;
+  --ov-text: #0f172a;
+  --ov-text-2: #334155;
+  --ov-muted: #64748b;
+  --ov-faint: #94a3b8;
+
+  /* 语义辅助色 */
+  --ov-sky: #0284c7;
+  --ov-sky-soft: #e0f2fe;
+  --ov-emerald: #059669;
+  --ov-emerald-soft: #d1fae5;
+  --ov-violet: #7c3aed;
+  --ov-violet-soft: #ede9fe;
+  --ov-amber: #d97706;
+  --ov-amber-soft: #fef3c7;
+  --ov-rose: #e11d48;
+  --ov-rose-soft: #ffe4e6;
+
+  /* 主题色（data-accent 切换） */
+  --ov-accent: #0284c7;
+  --ov-accent-strong: #02699f;
+  --ov-accent-soft: #e0f2fe;
+  --ov-accent-soft-2: #c3e6f3;
+  --ov-accent-ring: rgba(2, 132, 199, 0.22);
+  --ov-accent-grad: linear-gradient(135deg, #0ea5e9, #0284c7);
+
+  /* 圆角体系：窗口卡片 13-14 / 控件 9 / 徽章 99 */
+  --ov-radius-card: 14px;
+  --ov-radius: 9px;
+  --ov-radius-pill: 99px;
+
+  /* 阴影 */
+  --ov-shadow-card: 0 2px 10px rgba(15, 23, 42, 0.04);
+  --ov-shadow-float: 0 8px 24px rgba(15, 23, 42, 0.1);
+  --ov-shadow-modal: 0 20px 50px rgba(15, 23, 42, 0.14);
+
+  /* 字体 */
+  --ov-font: -apple-system, BlinkMacSystemFont, 'SF Pro SC', 'PingFang SC',
+    'Hiragino Sans GB', 'Microsoft YaHei', 'Inter', sans-serif;
+  --ov-mono: ui-monospace, Menlo, Consolas, 'JetBrains Mono', monospace;
+
+  /* Element Plus 主色跟随主题 */
+  --el-color-primary: var(--ov-accent);
+  --el-color-primary-dark-2: var(--ov-accent-strong);
+  --el-color-primary-light-3: var(--ov-accent-soft-2);
+  --el-color-primary-light-5: #9ccfe7;
+  --el-color-primary-light-7: var(--ov-accent-soft-2);
+  --el-color-primary-light-8: var(--ov-accent-soft);
+  --el-color-primary-light-9: var(--ov-accent-soft);
+  --el-border-radius-base: var(--ov-radius);
+  --el-font-family: var(--ov-font);
+}
+
+/* ===== 主题色变体 ===== */
+:root[data-accent='sky'] {
+  --ov-accent: #0284c7;
+  --ov-accent-strong: #02699f;
+  --ov-accent-soft: #e0f2fe;
+  --ov-accent-soft-2: #bfe3f4;
+  --ov-accent-ring: rgba(2, 132, 199, 0.22);
+  --ov-accent-grad: linear-gradient(135deg, #0ea5e9, #0284c7);
+  --el-color-primary-light-5: #79c1e2;
+  --el-color-primary-light-7: #a9d9ed;
+  --el-color-primary-light-9: #e0f2fe;
+}
+:root[data-accent='emerald'] {
+  --ov-accent: #059669;
+  --ov-accent-strong: #047855;
+  --ov-accent-soft: #d1fae5;
+  --ov-accent-soft-2: #a9e5cc;
+  --ov-accent-ring: rgba(5, 150, 105, 0.22);
+  --ov-accent-grad: linear-gradient(135deg, #34d399, #059669);
+  --el-color-primary-light-5: #71cfab;
+  --el-color-primary-light-7: #a0e0c7;
+  --el-color-primary-light-9: #d1fae5;
+}
+:root[data-accent='violet'] {
+  --ov-accent: #7c3aed;
+  --ov-accent-strong: #632ebe;
+  --ov-accent-soft: #ede9fe;
+  --ov-accent-soft-2: #dccdfa;
+  --ov-accent-ring: rgba(124, 58, 237, 0.22);
+  --ov-accent-grad: linear-gradient(135deg, #a78bfa, #7c3aed);
+  --el-color-primary-light-5: #b588f5;
+  --el-color-primary-light-7: #d1b0f9;
+  --el-color-primary-light-9: #ede9fe;
+}
+:root[data-accent='rose'] {
+  --ov-accent: #e11d48;
+  --ov-accent-strong: #b41739;
+  --ov-accent-soft: #ffe4e6;
+  --ov-accent-soft-2: #fbc5ce;
+  --ov-accent-ring: rgba(225, 29, 72, 0.2);
+  --ov-accent-grad: linear-gradient(135deg, #fb7185, #e11d48);
+  --el-color-primary-light-5: #ef8596;
+  --el-color-primary-light-7: #f5b8c2;
+  --el-color-primary-light-9: #ffe4e6;
+}
+:root[data-accent='amber'] {
+  --ov-accent: #d97706;
+  --ov-accent-strong: #ae5f05;
+  --ov-accent-soft: #fef3c7;
+  --ov-accent-soft-2: #f9dfa4;
+  --ov-accent-ring: rgba(217, 119, 6, 0.22);
+  --ov-accent-grad: linear-gradient(135deg, #fbbf24, #d97706);
+  --el-color-primary-light-5: #e9b066;
+  --el-color-primary-light-7: #f1cd96;
+  --el-color-primary-light-9: #fef3c7;
+}

@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>项目概览与竞品整合 · OpenVNCForMe 文档</title>
+<link rel="stylesheet" href="doc.css?v=2">
+</head>
+<body>
+<main class="doc">
+
+  <h1>项目概览与竞品整合</h1>
+  <p class="lead">OpenVNCForMe 是一款面向中文用户的现代化全能 VNC 桌面客户端，采用 Python 协议后端 + Vue 3 前端 + Electron 跨平台桌面壳，覆盖 Windows 与 macOS 全版本。</p>
+
+  <div class="callout tip"><strong>项目阶段</strong>设计已完成，<strong>首轮开发的代码已全部落在仓库的 <code>code/</code> 目录</strong>（Electron 45 + Vue 3 + Python）。核心连接链路已经在真实界面和打出来的 macOS 应用里验证通过，另有一套 88 项的端到端实测覆盖各个模块。哪些已实测、哪些尚未验证、哪些设计里有但这一版没做，见 <a href="roadmap.html">研发路线图与里程碑</a>；各设计页里与实现的出入，都以「实现说明」标注。</div>
+
+  <h2>项目定位与背景</h2>
+  <p>现有开源 VNC 客户端普遍存在三个痛点：界面陈旧且以英文为主、跨平台体验割裂（尤其是 Windows 与 macOS 键位与高分屏适配）、缺少面向国内运维与开发者的日常效率工具（如一键跳板隧道、批量管理、多屏分栏、中文输入法友好支持）。</p>
+  <ul>
+    <li><strong>仓库地址</strong>：<code>https://github.com/AceSpilker/OpenVNCForMe.git</code></li>
+    <li><strong>参考起点</strong>：<code>https://github.com/riazhassan-za/openvncviewer.git</code>（纯 Python 实现的 64 位 Windows VNC Viewer，轻量好用但仅英文、单平台、功能单一）。</li>
+    <li><strong>目标形态</strong>：全中文原生体验、浅色清爽多彩视觉风格、功能丰富且可扩展的桌面客户端，一次构建发布 Windows（x64 / ARM64 安装包与绿色版）与 macOS（Apple Silicon / Intel / Universal DMG）。</li>
+  </ul>
+
+  <h2>开源 VNC 竞品深度调研与功能整合</h2>
+  <p>在立项设计阶段，我们对主流开源及标杆远程桌面客户端进行了横向拆解，提炼各家最强能力并规避短板，形成 OpenVNCForMe 的功能融合基线。</p>
+
+  <table>
+    <thead>
+      <tr>
+        <th>参考项目</th>
+        <th>核心优势（借鉴吸收）</th>
+        <th>主要短板（本方案改进点）</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>openvncviewer</strong><br><code>riazhassan-za</code></td>
+        <td>纯 Python 实现，架构简洁易读，快速验证 RFB 协议连接流程。</td>
+        <td>仅支持 64 位 Windows、纯英文界面、缺少分组管理/SSH 隧道/文件传输与现代化 UI。</td>
+      </tr>
+      <tr>
+        <td><strong>TigerVNC</strong></td>
+        <td>高性能 Tight / ZRLE 编码、VeNCrypt TLS 加密、动态分辨率自适应、跨平台稳定。</td>
+        <td>原生 FLTK 界面极度复古，无连接池管理、无多标签、无内置 SSH 跳板。</td>
+      </tr>
+      <tr>
+        <td><strong>Remmina</strong></td>
+        <td>优秀的多标签页管理、分组树、内置 SSH 隧道、快捷键发送、画质档位快速切换。</td>
+        <td>重度绑定 Linux GTK 生态，Windows 与 macOS 原生支持缺失。</td>
+      </tr>
+      <tr>
+        <td><strong>UltraVNC / TightVNC</strong></td>
+        <td>经典文件传输管理器、聊天/白板协作、单窗口/多显示器切换、低带宽灰度模式。</td>
+        <td>仅限 Windows，UI 停留在 Win32 时代，缺乏现代安全凭据库。</td>
+      </tr>
+      <tr>
+        <td><strong>noVNC</strong></td>
+        <td>WebSocket 桥接 + HTML5 Canvas 渲染，极易与现代 Web UI（Vue）融合，支持高分屏缩放。</td>
+        <td>纯浏览器运行受限于浏览器快捷键拦截（如 Ctrl+W / Cmd+Tab），缺少桌面级系统集成。</td>
+      </tr>
+      <tr>
+        <td><strong>RealVNC Viewer</strong></td>
+        <td>极佳的连接卡片视图、实时缩略图预览、自适应画质、简洁的顶部悬浮控制栏。</td>
+        <td>商业闭源，免费版功能受限，国内网络环境下云同步不稳定。</td>
+      </tr>
+      <tr>
+        <td><strong>RustDesk / 向日葵</strong></td>
+        <td>符合国内用户习惯的中文交互、一键截图/录屏、快捷系统组合键菜单、清晰的网络状态指示。</td>
+        <td>依赖自研私有协议或中继服务器，无法直接替代标准 RFB/VNC 内网运维场景。</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <h2>核心设计原则</h2>
+  <ul>
+    <li><strong>中国版原生体验</strong>：全中文术语与提示、符合国内运维习惯的连接卡片/列表双视图、内置中英文输入法状态提示、支持 GBK/UTF-8 剪贴板编码自动识别。</li>
+    <li><strong>浅色但不单调的视觉美学</strong>：摒弃传统运维工具的沉闷灰黑或刺眼纯白，采用晴空青蓝主色 + 翡翠绿/琥珀橙/薰衣草紫/珊瑚红语义色系统，让在线状态、环境标签（生产/测试/开发）、协议类型一目了然。</li>
+    <li><strong>前后端清晰解耦</strong>：Python 专注 RFB 协议解析、加密认证、SSH 隧道、SFTP 文件传输与局域网扫描；Vue 3 专注高帧率 Canvas/WebGL 渲染与流畅交互；Electron 提供原生窗口、全局快捷键捕获、系统托盘与钥匙串加密。</li>
+    <li><strong>开箱即用的跨平台分发</strong>：后端 Python 通过侧车（Sidecar）打包进安装包，用户安装后无需手动配置 Python 环境，真正双击即用。</li>
+  </ul>
+
+  <h2>文档导航</h2>
+  <table>
+    <thead>
+      <tr><th>文档</th><th>核心内容</th></tr>
+    </thead>
+    <tbody>
+      <tr><td><a href="features.html">功能全景与模块设计</a></td><td>九大功能模块清单、详细交互规则与中文本土化特性。</td></tr>
+      <tr><td><a href="ui-design.html">视觉规范与交互原型</a></td><td>浅色多层次配色方案、Design Tokens 与高保真内嵌界面原型。</td></tr>
+      <tr><td><a href="architecture.html">技术架构设计</a></td><td>Electron + Vue 3 + Python 三层架构、IPC/WS 通信、目录规范与数据模型。</td></tr>
+      <tr><td><a href="protocol-security.html">协议引擎、性能与安全</a></td><td>RFB 3.8 编码策略、键位映射、VeNCrypt/SSH 隧道与凭据加密体系。</td></tr>
+      <tr><td><a href="packaging.html">跨平台打包与发布</a></td><td>Windows / macOS 全架构打包矩阵、Python 侧车集成、签名公证与自动更新。</td></tr>
+      <tr><td><a href="roadmap.html">研发路线图与里程碑</a></td><td>M1–M4 迭代计划、验收标准与风险控制。</td></tr>
+    </tbody>
+  </table>
+
+</main>
+<script src="doc-helper.js"></script>
+</body>
+</html>

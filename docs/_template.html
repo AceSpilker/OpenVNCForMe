@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>文档标题 · OpenVNCForMe 文档</title>
+<link rel="stylesheet" href="doc.css?v=1">
+</head>
+<body>
+<main class="doc">
+
+  <!-- 使用方法：
+       1. 复制本文件为新文档，如 deploy.html
+       2. 修改 <title>、<h1>、正文
+       3. 保留文末的 doc-helper.js 引入
+       4. 在 docs-list.js 中登记 { file: 'deploy.html', title: '文档名' } -->
+
+  <h1>文档标题</h1>
+  <p class="lead">一句话概述本文档的内容与读者。</p>
+
+  <h2>第一个小节</h2>
+  <p>正文段落。行内代码用 <code>code</code>，链接用 <a href="overview.html">相对文件名</a>。</p>
+
+  <h3>三级小节</h3>
+  <ul>
+    <li>列表项一</li>
+    <li>列表项二</li>
+  </ul>
+
+  <h2>第二个小节</h2>
+  <pre><code>// 代码块
+function hello() {
+  console.log('Hello');
+}</code></pre>
+
+  <div class="callout tip"><strong>提示</strong>蓝底提示框。</div>
+  <div class="callout warn"><strong>注意</strong>黄底警告框。</div>
+  <div class="callout note"><strong>说明</strong>绿底说明框。</div>
+
+  <h2>表格示例</h2>
+  <table>
+    <thead><tr><th>列一</th><th>列二</th></tr></thead>
+    <tbody><tr><td>值</td><td>说明</td></tr></tbody>
+  </table>
+
+</main>
+<script src="doc-helper.js"></script>
+</body>
+</html>

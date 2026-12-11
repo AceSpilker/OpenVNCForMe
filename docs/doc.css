@@ -1,0 +1,266 @@
+/* ============================================================
+   子文档共享样式（浅色）
+   每篇文档通过 <link rel="stylesheet" href="doc.css"> 引入，
+   直接单独打开文档时同样生效。
+   主题色：与 index.html 一致，修改 :root 中的 --accent 系列变量
+   ============================================================ */
+:root {
+  --text: #23292f;
+  --muted: #57606a;
+  --faint: #8b949e;
+  --border: #e8ebef;
+  --bg-soft: #f6f8fa;
+  --accent: #0284c7;
+  --accent-strong: #0369a1;
+  --accent-weak: #e0f2fe;
+}
+
+* { box-sizing: border-box; }
+
+html { scroll-behavior: smooth; }
+
+body {
+  margin: 0;
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro SC", "PingFang SC",
+    "Hiragino Sans GB", "Microsoft YaHei", "Segoe UI", sans-serif;
+  font-size: 15px;
+  line-height: 1.78;
+  color: var(--text);
+  background: #fff;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* 宽度按百分比铺满 iframe，两端留白随屏幕宽度自适应 */
+.doc { padding: 44px 5% 90px; }
+
+/* ---------- 标题 ---------- */
+h1 {
+  font-size: 28px;
+  line-height: 1.35;
+  margin: 0 0 8px;
+  letter-spacing: .2px;
+}
+
+h1 + .lead { margin-top: 0; }
+
+.lead {
+  font-size: 15.5px;
+  color: var(--muted);
+  margin: 0 0 30px;
+}
+
+h2 {
+  font-size: 21px;
+  margin: 46px 0 14px;
+  padding-bottom: 9px;
+  border-bottom: 1px solid var(--border);
+  scroll-margin-top: 18px;
+}
+
+h3 {
+  font-size: 17px;
+  margin: 30px 0 10px;
+  scroll-margin-top: 18px;
+}
+
+/* 锚点跳转后的闪烁高亮（由 doc-helper.js 添加 class） */
+.anchor-flash { animation: anchor-flash 1.6s ease; border-radius: 4px; }
+@keyframes anchor-flash {
+  0%   { background: var(--accent-weak); box-shadow: -14px 0 0 var(--accent-weak), 14px 0 0 var(--accent-weak); }
+  100% { background: transparent;        box-shadow: -14px 0 0 transparent, 14px 0 0 transparent; }
+}
+
+/* ---------- 正文元素 ---------- */
+p { margin: 0 0 14px; }
+
+a { color: var(--accent); text-decoration: none; }
+a:hover { text-decoration: underline; }
+
+ul, ol { margin: 0 0 14px; padding-left: 24px; }
+li { margin: 4px 0; }
+li > ul, li > ol { margin: 2px 0; }
+
+strong { font-weight: 650; }
+
+hr { border: 0; border-top: 1px solid var(--border); margin: 36px 0; }
+
+/* ---------- 代码 ---------- */
+code {
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
+  font-size: .88em;
+  background: var(--bg-soft);
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  padding: 1.5px 6px;
+  color: #33429b;
+}
+
+pre {
+  background: var(--bg-soft);
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  padding: 14px 18px;
+  overflow: auto;
+  margin: 0 0 16px;
+  line-height: 1.62;
+}
+
+pre code {
+  background: none;
+  border: 0;
+  padding: 0;
+  color: var(--text);
+  font-size: 13px;
+}
+
+kbd {
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font-size: .82em;
+  background: #fff;
+  border: 1px solid #d8dde3;
+  border-bottom-width: 2px;
+  border-radius: 4px;
+  padding: 0 5px;
+  color: var(--muted);
+}
+
+/* ---------- 表格 ---------- */
+table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 0 0 16px;
+  font-size: 13.8px;
+}
+
+th, td {
+  border: 1px solid var(--border);
+  padding: 8px 12px;
+  text-align: left;
+  vertical-align: top;
+}
+
+th { background: #f7f9fb; font-weight: 650; white-space: nowrap; }
+
+tbody tr:nth-child(even) { background: #fafbfc; }
+
+/* ---------- 引用与提示框 ---------- */
+blockquote {
+  margin: 0 0 16px;
+  padding: 10px 16px;
+  border-left: 3px solid var(--accent);
+  background: var(--accent-weak);
+  border-radius: 0 8px 8px 0;
+  color: var(--muted);
+}
+
+blockquote p { margin: 0; }
+
+.callout {
+  border-radius: 9px;
+  border: 1px solid transparent;
+  padding: 11px 15px;
+  margin: 0 0 16px;
+  font-size: 14px;
+}
+
+.callout strong { margin-right: 4px; }
+
+.callout.tip  { background: #eff5ff; border-color: #d4e2fd; }
+.callout.warn { background: #fff8e8; border-color: #f5e3b3; }
+.callout.note { background: #f0faf4; border-color: #c9ecd6; }
+
+/* ---------- 开发计划：完成状态徽标 ---------- */
+.st {
+  display: inline-block; font-size: 11.5px; font-weight: 600;
+  padding: 1px 10px; border-radius: 99px; border: 1px solid; white-space: nowrap;
+}
+.st-todo  { color: #57606a; border-color: #d8dde3; background: #f6f8fa; }
+.st-doing { color: #b45309; border-color: #f7e0b5; background: #fff7e8; }
+.st-done  { color: #047857; border-color: #bfe8d2; background: #edfaf3; }
+
+/* ---------- 单独打开文档时的返回入口（由 doc-helper.js 注入） ---------- */
+.back-link {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: 14px 0 -14px;
+  padding: 5px 12px;
+  background: #fff;
+  border: 1px solid var(--border);
+  border-radius: 99px;
+  font-size: 12.5px;
+  color: var(--muted);
+  box-shadow: 0 1px 2px rgba(16, 24, 40, .05);
+}
+
+.back-link:hover { color: var(--accent-strong); border-color: var(--accent); text-decoration: none; }
+
+/* ---------- HTML 结构图（架构 / 流程 / 关系图，禁止用字符画） ----------
+   分层：.dg-layer（左层标签 .dg-tag + 右内容）
+   配色：.dg-c-blue 入口 / .dg-c-violet 应用 / .dg-c-green 数据 / .dg-c-amber 异步
+--------------------------------------------------------------- */
+.diagram {
+  margin: 0 0 20px;
+  padding: 22px 20px;
+  background: linear-gradient(180deg, #fafbfd, #f4f6f9);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  overflow-x: auto;
+}
+
+.dg-layer { display: flex; align-items: center; gap: 16px; }
+.dg-layer + .dg-layer { margin-top: 22px; }
+
+.dg-tag {
+  flex: none; width: 74px; text-align: center;
+  font-size: 11px; font-weight: 650; line-height: 1.6;
+  padding: 3px 0; border-radius: 6px; border: 1px solid;
+}
+.dg-t-blue   { color: #1f5ce0; border-color: #bfd4fc; background: #edf3ff; }
+.dg-t-violet { color: #6d28d9; border-color: #ddd0fb; background: #f6f1ff; }
+.dg-t-green  { color: #047857; border-color: #bfe8d2; background: #edfaf3; }
+.dg-t-amber  { color: #b45309; border-color: #f7e0b5; background: #fff7e8; }
+
+.dg-layer-body { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: center; }
+
+.dg-row { display: flex; justify-content: center; align-items: stretch; gap: 18px; flex-wrap: wrap; }
+.dg-row + .dg-row { margin-top: 14px; }
+.dg-cols { display: flex; justify-content: center; align-items: flex-start; gap: 18px; flex-wrap: wrap; margin-top: 14px; }
+.dg-col { display: flex; flex-direction: column; align-items: center; }
+
+.dg-v { display: flex; flex-direction: column; align-items: center; margin: 5px 0; color: #94a0ac; }
+.dg-v i { font-style: normal; font-size: 11px; color: var(--faint); margin-bottom: 2px; }
+.dg-v::after { content: "↓"; font-size: 14px; line-height: 1; }
+
+.dg-h { align-self: center; color: #94a0ac; white-space: nowrap; padding: 0 2px; }
+.dg-h i { font-style: normal; font-size: 11px; color: var(--faint); margin-right: 4px; }
+.dg-h::after { content: "──▸"; font-size: 11px; letter-spacing: -1px; }
+
+.dg-box {
+  background: #fff;
+  border: 1px solid var(--border-strong);
+  border-radius: 9px;
+  padding: 8px 18px;
+  text-align: center;
+  min-width: 100px;
+  box-shadow: 0 1px 3px rgba(16, 24, 40, .07);
+}
+.dg-box b { display: block; font-size: 13px; font-weight: 650; color: var(--text); }
+.dg-box span { display: block; font-size: 11px; color: var(--muted); margin-top: 2px; }
+
+.dg-c-blue   { border-color: #bfd4fc; background: #f2f7ff; }
+.dg-c-blue b   { color: #1f5ce0; }
+.dg-c-violet { border-color: #ddd0fb; background: #f8f5ff; }
+.dg-c-violet b { color: #6d28d9; }
+.dg-c-green  { border-color: #bfe8d2; background: #f2fbf6; }
+.dg-c-green b  { color: #047857; }
+.dg-c-amber  { border-color: #f7e0b5; background: #fffaf0; }
+.dg-c-amber b  { color: #b45309; }
+
+/* ---------- 窄屏 ---------- */
+@media (max-width: 720px) {
+  .doc { padding: 30px 20px 70px; }
+}

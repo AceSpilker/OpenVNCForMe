@@ -1,0 +1,23 @@
+# 依赖与构建产物
+node_modules/
+code/node_modules/
+code/dist/
+code/dist-electron/
+dist/
+*.log
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+*.spec.bak
+
+# 本地运行数据（开发模式下后端的数据目录，含数据库与 known_hosts）
+code/backend/.data/
+
+# 系统与编辑器
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/

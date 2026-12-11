@@ -1,0 +1,199 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>研发路线图与里程碑 · OpenVNCForMe 文档</title>
+<link rel="stylesheet" href="doc.css?v=2">
+</head>
+<body>
+<main class="doc">
+
+  <h1>研发路线图与里程碑</h1>
+  <p class="lead">分四个阶段稳步推进，从核心骨架与基础连接跑通，逐步叠加高阶效率工具，最终完成 Windows 与 macOS 全版本打包发布。<strong>代码已全部落在仓库的 <code>code/</code> 目录</strong>；下表状态与文末的验证情况按 2026-12-11 的实际进度填写。</p>
+
+  <h2>里程碑总览</h2>
+  <table>
+    <thead>
+      <tr>
+        <th>阶段</th>
+        <th>核心目标</th>
+        <th>关键交付物</th>
+        <th>状态</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>M0 设计基线</strong></td>
+        <td>完成竞品调研、功能规划、浅色视觉原型与架构文档</td>
+        <td>完整 <code>docs/</code> 文档中心</td>
+        <td><span class="st st-done">已完成</span></td>
+      </tr>
+      <tr>
+        <td><strong>M1 核心闭环</strong></td>
+        <td>打通 Electron + Vue 3 + Python 侧车通信与标准 VNC 连接</td>
+        <td>连接中心增删改查、快速直连、RFB 3.8（Tight / ZRLE / Hextile / Zlib / CopyRect / Raw）、Canvas 渲染、键鼠输入</td>
+        <td><span class="st st-done">已实现 · 已实测</span></td>
+      </tr>
+      <tr>
+        <td><strong>M2 进阶会话</strong></td>
+        <td>补齐专业运维与跨平台高频能力</td>
+        <td>多标签、SSH 跳板隧道、SFTP 文件传输、VNC 密码 / ARD / VeNCrypt 认证、双向剪贴板与键位映射（<strong>独立窗口、VNC 原生文件传输、断点续传未实现</strong>）</td>
+        <td><span class="st st-done">已实现 · 端到端实测通过</span></td>
+      </tr>
+      <tr>
+        <td><strong>M3 效率与体验</strong></td>
+        <td>打造国产精品级细节体验</td>
+        <td>1×2 / 2×2 / 3×3 分屏监控墙、局域网扫描与 WoL、截图 / 录屏 / 标注、连接导入导出、系统托盘与主密码锁屏（<strong>多显示器切换、远程光标、自定义缩放、真实桌面缩略图未实现</strong>）</td>
+        <td><span class="st st-done">已实现 · 端到端实测通过</span></td>
+      </tr>
+      <tr>
+        <td><strong>M4 打包发布</strong></td>
+        <td>Windows 与 macOS 全版本自动化构建与发布</td>
+        <td>PyInstaller 侧车打包、Win x64 / ARM64 安装包与绿色版、macOS arm64 / x64 DMG、自动更新</td>
+        <td><span class="st st-doing">进行中</span></td>
+      </tr>
+    </tbody>
+  </table>
+
+  <h2>代码怎么跑</h2>
+  <p>全部命令在 <code>code/</code> 目录下执行。需要 Node.js 22 及以上、Python 3.12 与 <a href="https://docs.astral.sh/uv/" target="_blank" rel="noopener">uv</a>。</p>
+  <table>
+    <thead>
+      <tr><th>命令</th><th>作用</th></tr>
+    </thead>
+    <tbody>
+      <tr><td><code>npm ci &amp;&amp; npm run backend:setup</code></td><td>安装前端依赖；创建后端虚拟环境并安装 Python 依赖</td></tr>
+      <tr><td><code>npm run dev:web</code></td><td>浏览器开发模式：启动本地后端与前端开发服务器，用浏览器打开调试</td></tr>
+      <tr><td><code>npm run dev</code></td><td>桌面开发模式：在 Electron 窗口里调试</td></tr>
+      <tr><td><code>npm test</code></td><td>后端测试（pytest，219 项）</td></tr>
+      <tr><td><code>npm run typecheck</code></td><td>前端与桌面外壳的 TypeScript 类型检查（含模板严格检查）</td></tr>
+      <tr>
+        <td><code>npm run e2e</code></td>
+        <td>端到端实测（88 项，机器空闲时约 9 分钟）：真实启动 Electron 应用，在界面里敲键盘、点鼠标、拖文件、选文件。<code>-- --only 关键词</code> 只跑名称里带这个词的用例；<code>E2E_ENGINE=1</code> 表示后端用打包后的引擎而不是开发环境；<code>E2E_SLOW=2</code> 把等待时间放宽到 2 倍（默认按系统负载自动放宽）</td>
+      </tr>
+      <tr><td><code>npm run engine:build</code></td><td>用 PyInstaller 把 Python 后端打成<strong>本机架构</strong>的独立引擎</td></tr>
+      <tr><td><code>backend/.venv/bin/python scripts/make-icons.py</code></td><td>重新生成应用图标（macOS、Windows、托盘、界面里的标志）；<code>--preview</code> 只出预览图</td></tr>
+      <tr><td><code>npm run build &amp;&amp; npm run smoke</code></td><td>构建前端与外壳后冒烟：真实启动应用并连上演示主机出画面</td></tr>
+      <tr><td><code>npm run dist</code></td><td>打安装包。只打「有引擎」的架构，每个包只带自己架构的引擎；打完逐个架构把包里的引擎和 <code>dist/</code> 下的逐项比对（解包目录、DMG、zip 里各比一遍），缺文件、多带别的架构的引擎都直接失败；<code>-- --verify-only</code> 只核对现成的产物</td></tr>
+      <tr><td><code>npm run smoke -- --app</code></td><td>对刚打出来的真实应用做冒烟</td></tr>
+    </tbody>
+  </table>
+  <p class="muted">开发模式下后端的数据放在 <code>code/backend/.data</code>，不会碰到正式应用的用户数据。</p>
+
+  <h2>验证情况</h2>
+  <p>验证分四类，结论分开写，不把「写了代码」当成「验证过」。下面的数字是 2026-12-11 在一台 macOS Apple Silicon 机器上实际跑出来的。</p>
+
+  <h3>自动化测试（可重复运行）</h3>
+  <ul>
+    <li><strong>后端 219 项测试全部通过</strong>：覆盖各类认证（无认证 / VNC 密码 / Tight / ARD / VeNCrypt 匿名 TLS 与 X509）、全部编码、动态分辨率、画质切换的时序、连接库 / 分组 / 模板、设置、主密码与审计、在线探测、局域网扫描、mDNS 发现（含一条在真实网络里跑的用例）与唤醒、备份导入导出（JSON / CSV / 加密 / 外部软件的格式）、SSH 跳板（密码、无口令私钥、两种格式的带口令私钥、多跳、主机密钥校验与变化后拒绝）、SFTP 上下行（直连主机与经跳板机）、剪贴板四种模式与中英文编码、证书策略（首次信任、证书变更、严格拒绝），以及「经 SSH 隧道建立 VNC 会话」；还有后端作为独立进程运行时的四条：桌面外壳主进程消失后自己退出、没人要求时不因输入流关闭而退出、输出流切到 UTF-8 后写出的中文不乱码（模拟中文 Windows 上先是 GBK 的输出流）、没有输出流时也不报错。</li>
+    <li><strong>类型检查通过</strong>，并开启了模板严格检查：模板里用了没导入的组件、拼错的指令、组件上不存在的属性都会直接报错。</li>
+    <li><strong>端到端 88 项全部通过</strong>（<code>npm run e2e</code>）：每一项都真实启动 Electron 应用（单独的临时数据目录，不碰正式数据），通过调试协议像真人一样敲键盘、点鼠标、拖放文件、选择文件。系统的「保存 / 打开」对话框和应用菜单在测试里换成可记录的实现，所以不会弹出原生对话框，也不会误存文件。窗口里只响应测试驱动自己派发的鼠标键盘操作（每次启动都自检），桌面上有人移动鼠标、点它、敲键盘都不会打乱状态——包括把刚悬停打开的菜单收起；机器繁忙时等待时间按负载自动放宽，窗口被别的窗口盖住也不影响。后端用开发环境和打包后的引擎各跑一遍，都是全过。测试连的是自带的演示 VNC 服务端（无密码、带密码各一个）和三个测试专用的 SSH / SFTP 假主机（密码登录、只收私钥、多跳的第二跳）。</li>
+    <li><strong>冒烟</strong>（<code>npm run smoke</code>）：真实启动应用、等后端就绪、连上演示主机并等第一帧画面；<code>npm run smoke -- --app</code> 对打出来的安装包里的应用做同样的事。</li>
+  </ul>
+
+  <h3>端到端实测（在真实界面里操作过）</h3>
+  <p>按模块列出 88 项用例覆盖到的操作。每一条都是脚本在真实窗口里做出来的结果，不是看代码推断的。</p>
+  <table>
+    <thead>
+      <tr><th>模块</th><th>项数</th><th>实测内容</th></tr>
+    </thead>
+    <tbody>
+      <tr><td><strong>启动与首次向导</strong></td><td>3</td><td>后端就绪、界面脱离启动遮罩；三步向导走完，外观与会话偏好落库；向导不再出现，连接中心是空状态</td></tr>
+      <tr><td><strong>连接管理</strong></td><td>10</td><td>新建 / 编辑 / 校验 / 删除；密码只进系统密钥库；测试连通性（直连与经跳板机）；分组的嵌套、归属、重命名、删除；收藏、环境标签、搜索；卡片 / 列表视图、全选、批量加入分屏墙；离线主机保留「连接」按钮；模板库的套用与增删</td></tr>
+      <tr><td><strong>局域网发现与日志</strong></td><td>6</td><td>扫描本机所在的真实网段并导入；mDNS 发现（先用 zeroconf 独立确认这个网络里有设备在广播 <code>_rfb._tcp</code>，再要求应用的扫描结果里必须出现 mDNS 来源的条目；只核对列表，不连接）；WoL 魔术包的格式与发送地址（抓包核对）；审计日志的筛选与清空；按分组关闭在线探测；未打包环境下「检查更新」的说明</td></tr>
+      <tr><td><strong>备份与导入</strong></td><td>8</td><td>JSON / CSV / 加密 .ovnc 导出（经系统的保存对话框落盘，不含密码）；加密备份、CSV（GBK 与 UTF-8）、.vnc（RealVNC、TigerVNC 书签）、Remmina 导入；重复策略与导入到指定分组；损坏文件给出明确错误</td></tr>
+      <tr><td><strong>远程会话</strong></td><td>19</td><td>密码输错重问、保存后免输；画面出帧、HUD 的编码与延迟；四档画质、三种缩放、只读；组合键、快捷键录制、宏、中文输入实际发出的按键；截图保存 / 复制到剪贴板 / 取消；屏幕标注（画笔 / 矩形 / 箭头 / 荧光笔，撤销与清空，鼠标不落到远程，截图带上标注）；录屏 MP4；远程分辨率预设 / 自定义 / 跟随窗口；全屏工具条；多标签；生产环境二次确认与默认只读；连接失败的排查建议；证书首次信任、证书变更告警、严格策略拒绝；HUD 开关与光标模式即时生效；最近连接；经 SSH 跳板连接；剪贴板双向同步；Cmd/Ctrl + K</td></tr>
+      <tr><td><strong>键位映射</strong></td><td>3</td><td>办公预设把 Cmd 发成 Ctrl、原样发送、单机自定义；改全局预设不影响自定义的主机；设置页里套用预设、增删映射行，新会话立即生效</td></tr>
+      <tr><td><strong>标签页与自动重连</strong></td><td>7</td><td>快速直连；标签右键菜单；拖拽排序；关闭标签时的会话小结；服务端重启后自动恢复；退避间隔 1 / 2 / 4 秒与次数用完后的提示；带密码的主机重连不再询问</td></tr>
+      <tr><td><strong>SSH 私钥与多跳</strong></td><td>3</td><td>跳板机不收密码时用私钥登录文件传输；带口令的私钥口令错会提示、填对才行，记住后免输；带口令的私钥建隧道时弹窗补口令、记住后免输；两跳跳板（每跳各带账号），测试连通性和正式连接都经两跳，两台的主机密钥都记下</td></tr>
+      <tr><td><strong>文件传输</strong></td><td>9</td><td>登录、列目录；上传（逐字节一致、审计有记录）；把文件拖进抽屉上传；下载（另存为、指定目录、空文件）；重命名 / 新建目录 / 删除；大文件传输前确认；经跳板机的文件传输；主机密钥变化时拒绝连接</td></tr>
+      <tr><td><strong>分屏监控墙</strong></td><td>7</td><td>空槽位提示；加入分屏墙与布局切换；放大接管；停止 / 重连 / 移出；连不上时写明原因并能在格子里输密码；生产环境主机先确认后连接；服务端重启后自己恢复</td></tr>
+      <tr><td><strong>桌面外壳（macOS）</strong></td><td>13</td><td>应用菜单与权限白名单；关闭窗口收进托盘；托盘菜单里的主机一键连接；三种关闭行为；钥匙串里的密码重启后仍然可用、删除连接时清掉；锁定与解锁；诊断包不含密码；空闲自动锁定；开机自启开关与系统真实状态一致；单实例；窗口状态记忆；托盘退出不留后端进程</td></tr>
+    </tbody>
+  </table>
+
+  <h3>实测中发现并已修掉的问题</h3>
+  <p>下面每一条都是先被用例复现、修掉以后再被同一条用例验证的。</p>
+  <ul>
+    <li><strong>SSH 私钥登录完全不可用</strong>：读私钥的库函数是同步的，代码里却写了 <code>await</code>，任何有效私钥都会报「服务内部错误」（远程会话、文件传输、测试连通性三个入口都受影响）。</li>
+    <li><strong>ssh-keygen 默认生成的带口令私钥解不开</strong>：后端环境缺少 <code>bcrypt</code>，口令正确也会失败。现在把它列为后端依赖，并随引擎一起打包。</li>
+    <li><strong>「SSH 密码」一格里填的私钥口令没有被使用</strong>：表单上写的是「SSH 密码或私钥口令」，但建会话和测试连通性时只把它当登录密码。现在没有单独给口令时会拿它去解私钥，口令不对就弹窗让用户补。文件传输抽屉的「记住密码」也记住单独填的私钥口令，并且记住上次填的端口 / 账号 / 私钥路径（后者只在内存里）。</li>
+    <li><strong>多跳跳板关掉会话后连接不释放</strong>：只关了最后一跳，前面几跳的 SSH 连接一直挂着。</li>
+    <li><strong>证书策略「严格拒绝」会死循环</strong>：后端已经拒绝，界面照样弹「信任并继续」，点一次记一次指纹、再被拒一次。现在改成说明原因的错误框，分屏墙的格子里也写明原因。</li>
+    <li><strong>局域网的 mDNS 发现完全不工作</strong>：zeroconf 库的接口用法有四处对不上（回调的参数名、取消浏览的方法名、解析结果的取法、解析超时只有 1.5 秒而实测第一次解析要 3 秒多），异常又被兜底吞掉，扫描结果里永远没有 mDNS 来源的设备。修好以后，这个网络里真实广播 <code>_rfb._tcp</code> 的设备（比如 Mac 的「屏幕共享」）能被列出来，并且有真实环境的用例把关。</li>
+    <li><strong>打包脚本发现不了「引擎缺文件」</strong>：原来只核对引擎可执行文件在不在。实测碰到过一次打包退出码 0，但应用包里的引擎少了 21 个文件（numpy 的 C 扩展全在里面），装上后后端一起动就报缺模块；那一次的原因没有定位到，之后多次重打都是完整的。现在打完把包里的引擎和 <code>dist/</code> 下的逐项比对，缺一个文件就让打包失败；冒烟时后端起不来也会立刻报错并带出后端自己的报错，不再干等到超时。</li>
+    <li><strong>「最近连接」不更新</strong>：连过的主机要重启应用才出现在「最近连接」里（托盘菜单的最近主机用的也是这份数据）。</li>
+    <li><strong>截图「复制到剪贴板」一直失败</strong>：Electron 新版本的剪贴板接口换了写法。</li>
+    <li><strong>快捷键录制框收不到按键</strong>，录 Shift + 字母会丢掉 Shift。</li>
+    <li><strong>标签拖拽排序不生效</strong>。</li>
+    <li><strong>自动重连比设定的次数少重试一次</strong>；关掉自动重连时状态文字不更新。</li>
+    <li><strong>分屏墙里的生产环境主机不经二次确认就连上</strong>（绕过了只读保护）；关掉对话框后格子失去失败原因。</li>
+    <li><strong>下载失败只显示「HTTP 502」</strong>，看不到后端给出的原因。</li>
+    <li><strong>把文件拖进窗口时页面会跳走</strong>，界面消失。现在页面跳转一律被拦下并写进日志。</li>
+    <li><strong>SFTP 报错把直连主机也写成「跳板机」</strong>。</li>
+    <li><strong>连接中心与导入相关的几处</strong>：Excel 另存的 GBK 编码 CSV 导入后中文乱码；TigerVNC 书签文件里有多台主机时只导入了一台；升级上来的旧数据库拿不到预置模板；VeNCrypt X509 认证下没有密码框；离线主机的卡片上「连接」按钮被藏起来；WoL 魔术包的发送地址（现在只发往填写的那个广播地址）。</li>
+  </ul>
+
+  <h3>为 Windows 构建排查时发现并已修掉的问题</h3>
+  <p>下面这些不是端到端用例测出来的，是为 Windows 打包做准备时逐项核对代码和配置、并在 Mac 上用占位引擎把 Windows 的打包流程完整试打一遍发现的。每一条都只在「Windows」或「两个架构一起打」的条件下才会出现。</p>
+  <ul>
+    <li><strong>CI 工作流一启动就会失败</strong>：<code>astral-sh/setup-uv@v10</code> 这个版本标签不存在（从 v9 起只发布完整版本号），四个引擎任务都会卡在装 uv 这一步。改成完整版本号。</li>
+    <li><strong>Windows 上会出现两套窗口按钮</strong>：界面在标题栏里自己画了最小化 / 最大化 / 关闭，系统标题栏那三个也还在。现在 Windows 和 Linux 下去掉系统边框；标题栏声明成窗口拖拽区（输入框和按钮除外），macOS 上隐藏了系统标题栏，同样靠这个声明来拖动窗口。用鼠标拖动标题栏的实际效果没有自动化验证，见下面的「尚未验证」。</li>
+    <li><strong>中文 Windows 上后端日志是乱码</strong>：后端写到管道里的输出默认用系统代码页（GBK），桌面壳按 UTF-8 读。现在后端启动时把输出流统一成 UTF-8，并加了测试（模拟 GBK 输出流切换后写出的中文是 UTF-8；没有输出流时也不报错）。</li>
+    <li><strong>两个架构一起打时，每个包都塞了两个引擎</strong>：安装包白白大出一份。改成按正在打的架构只带自己的引擎，核对脚本同时检查包里没有别的架构的引擎。</li>
+    <li><strong>Windows 两个架构会合成一个安装包</strong>：普通 x64 电脑也得把 arm64 那一套一起下载（用占位引擎试打是 255 MB，单个架构 131 MB）。现在 x64、arm64 各出一个，另有一个二合一的。</li>
+    <li><strong>自动更新清单里的文件名和实际文件对不上</strong>：默认文件名带空格，<code>latest.yml</code> 里记的却是去掉空格的名字，更新时会下载不到。文件名统一成不带空格、带架构的写法。</li>
+    <li><strong>核对脚本自己有个盲区</strong>：本机只构建一个架构时，包里混进另一个架构的引擎不会被发现。改成直接扫包里的引擎目录；并用故意改坏的产物做了反向测试（多带引擎、缺一个文件、改一个文件的内容、DMG / zip 的文件名和里面引擎的架构不符），四种情况都会让打包失败。</li>
+  </ul>
+
+  <h3>这一轮顺手补上的</h3>
+  <ul>
+    <li>SFTP 抽屉支持把文件从系统里拖进来上传。</li>
+    <li>组合键菜单补上 <code>Alt + F4</code>，与设计文档列出的清单一致。</li>
+    <li>整套端到端测试（<code>code/e2e/</code>）：测试驱动、测试专用的 SSH / SFTP 假主机、88 项用例。</li>
+  </ul>
+
+  <h3>尚未验证</h3>
+  <ul>
+    <li><strong>Windows 的全部架构、macOS Intel（x64）</strong>：没有对应环境。Windows 的打包配置在 Mac 上用占位引擎试打过（能打出 x64、arm64、二合一的安装包和便携版，图标与版本信息正确），但真正的 Windows 引擎没有构建过，打出来的包没有在 Windows 上安装和运行过；Intel Mac 既没打过也没运行过。</li>
+    <li><strong>后端测试在 Windows 上</strong>：219 项只在 macOS 上跑过。逐项核对过代码里没有只能在 macOS / Linux 上用的接口，但 Windows 上还没实际跑过。</li>
+    <li><strong>Windows 上的窗口外观</strong>：无边框窗口的标题栏布局、自绘的最小化 / 最大化 / 关闭按钮，是在 Mac 上把窗口强制成无边框来模拟核对的；Windows 上真实的观感（字体、DPI 缩放、最大化时不挡任务栏、边缘拉伸）没有看过。</li>
+    <li><strong>用鼠标拖动标题栏移动窗口</strong>：标题栏已声明成窗口拖拽区，但自动化用的是调试协议合成的事件，到不了系统处理拖动的那一步，实际拖动效果没有验证。</li>
+    <li><strong>CI 流水线</strong>：工作流已改为两阶段（各架构分别出引擎 → 汇总打包 → 冒烟），并在推送前把要提交的文件导出到干净目录、按工作流同样的步骤在本机（macOS Apple Silicon）走通了「安装依赖 → 类型检查 → 后端测试 → 构建引擎」；但没有在 GitHub 上实际运行过，Windows 和 Intel Mac 的任务、打包与冒烟那一步都还没跑过。</li>
+    <li><strong>代码签名与公证、自动更新</strong>：没有证书和真实的更新源；只验证了「没有凭据时自动跳过、照常打包」。</li>
+    <li><strong>系统原生的托盘菜单和系统的文件对话框本身</strong>：自动化用例调用的是菜单项自己的处理函数，系统的「保存 / 打开」对话框在测试里被换成可记录的实现。真人用鼠标点托盘菜单、真实对话框里的落盘，没有自动化验证。</li>
+    <li><strong>Cmd + Q / Cmd + W 这类系统菜单快捷键</strong>：和远程会话按键之间的冲突，用自动化合成的按键触发不了，没法验证。</li>
+    <li><strong>SSH Agent</strong>：没有填私钥路径时，交给 SSH 库的默认行为（默认私钥 + 系统的 Agent）。没有用例，也没有实测。</li>
+    <li><strong>真实服务端兼容性</strong>：只在自带的演示服务端上测过，TigerVNC、TightVNC、UltraVNC、RealVNC、x11vnc、macOS 屏幕共享都还没连过。VeNCrypt TLS 也是用后端测试里的假服务端验证的，演示服务端不支持 TLS。</li>
+    <li><strong>1080p 与真实网络下的性能、Retina / 高 DPI 下的观感</strong>：见下面的性能指标。</li>
+  </ul>
+
+  <h3>设计里有、这一版没做</h3>
+  <ul>
+    <li>会话独立窗口（把标签撕出来成为单独的窗口）。</li>
+    <li>多显示器切换（「全部显示 / 显示器 1 / 显示器 2」）。</li>
+    <li>自定义缩放比例（50%–200%）。目前是自适应、1:1、铺满三档。</li>
+    <li>远程光标形状同步、本地点状光标、双光标。目前只有显示本机光标、隐藏两种。</li>
+    <li>卡片上的真实桌面缩略图。现在是按系统类型画的示意图。</li>
+    <li>SFTP 断点续传、从抽屉往外拖下载。现在的传输队列是串行的。</li>
+    <li>VNC 原生文件传输（UltraVNC / TightVNC 的扩展）。</li>
+    <li>RealVNC 专有的 RSA-AES 认证（能识别，并提示去服务端开启别的认证）、TightPNG 编码、ContinuousUpdates。</li>
+    <li>多语言切换。目前只有简体中文。</li>
+  </ul>
+
+  <h2>质量门禁与验收标准</h2>
+  <ul>
+    <li><strong>性能指标</strong>：目标是局域网 1080p 帧率稳定 ≥ 50 FPS、输入端到端延迟 &lt; 25 ms。<strong>目前只在本机 1280×720 的演示服务端上测过</strong>：单路跑满服务端上限 15 FPS，「请求画面到收到画面」20–50 ms，分屏墙两路各 8 FPS（上限 8 FPS）。1080p 与真实网络下的表现未测。</li>
+    <li><strong>兼容性矩阵</strong>：目标是实测兼容 TigerVNC、TightVNC、UltraVNC、RealVNC Server、x11vnc、WayVNC 以及 macOS 原生屏幕共享。<strong>尚未开始</strong>。</li>
+    <li><strong>打包验收</strong>：目标是在全新未安装 Python 的 Windows 10 / 11 与 macOS（Apple Silicon、Intel）机器上双击安装包即可运行全部功能。<strong>目前只有 macOS Apple Silicon 在本机验证通过</strong>。</li>
+  </ul>
+
+  <div class="callout warn">
+<strong>下一步</strong>按优先级：① 在 Windows 机器或 CI 上把打包与冒烟跑通，并补上 Intel Mac；② 拿真实服务端做兼容性测试，先从 TigerVNC 与 macOS 屏幕共享开始；③ 给前端补单元测试，目前前端只有类型检查和端到端实测；④ 配置签名与公证凭据，验证自动更新；⑤ 再做上面「没做」的功能（建议先做会话独立窗口和自定义缩放，其次是多显示器切换和 SFTP 断点续传）。各页里设计与实现的出入，见 <a href="architecture.html">技术架构</a>、<a href="protocol-security.html">协议与安全</a>、<a href="packaging.html">打包发布</a> 中的说明。</div>
+
+</main>
+<script src="doc-helper.js">
+</script>
+</body>
+</html>

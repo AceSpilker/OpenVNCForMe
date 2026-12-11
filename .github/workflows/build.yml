@@ -1,0 +1,232 @@
+# OpenVNCForMe 多平台构建与发布
+#
+# 触发：
+#   - 推送 main 分支（只构建、不发布 Release）：每次改动后确认四个平台都还能构建、测试还过。
+#     只改了 docs/ 下的文档时不触发（打标签不受这个限制，照常构建）
+#   - 推送 v* 标签（构建 + 发布到 GitHub Releases）
+#   - 手动 workflow_dispatch（仅构建）
+#
+# 两阶段：
+#   engine  —— 四种机器各自跑类型检查与后端测试，并构建「本机架构」的 PyInstaller 引擎，上传 dist/engine-<arch>
+#   package —— 每个系统一台打包机，把同一系统两个架构的引擎汇总到 dist/ 后一次打包
+#              （scripts/dist.mjs 只打有引擎的架构），再用打出来的真实应用做冒烟
+#   release —— 打 v* 标签时把安装包与 latest*.yml 挂到 GitHub Release
+#
+# 为什么分两阶段：PyInstaller 引擎只能在同架构的机器上构建。如果每台机器各自打全部架构，
+# 另一个架构的安装包里就没有侧车引擎，装上会报「侧车引擎不存在」；
+# 而且各任务各出一份 latest*.yml，会互相覆盖，自动更新只能覆盖到一个架构。
+#
+# 矩阵：
+#   engine  ：windows-2025 (x64) / windows-11-arm (arm64) / macos-15 (arm64) / macos-15-intel (x64)
+#   package ：windows-2025 / macos-15
+#
+# 签名与公证：
+#   全部凭据从 secrets 读取，为空时 electron-builder 自动跳过签名/公证（仅打未签名包）：
+#   - macOS 公证：APPLE_ID、APPLE_APP_SPECIFIC_PASSWORD、APPLE_TEAM_ID
+#   - 代码签名（可选）：CSC_LINK、CSC_KEY_PASSWORD
+#
+# 产物：electron-builder 输出目录为仓库根的 dist/release（见 electron-builder.yml 的
+# directories.output = ../dist/release，基准目录是 code/）。
+
+name: build
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - 'v*'
+    paths-ignore:
+      - 'docs/**'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+# GitHub 的机器在美国，一律用官方源，不走项目 code/.npmrc 里给国内网络配的镜像：
+#   - npm 包：registry 换成官方源。锁文件里记的是镜像地址，replace_registry_host=always 让 npm 把这些地址
+#     也换成上面的 registry（完整性校验值不变，下载到的是同一份包）
+#   - Electron 运行时和 electron-builder 的工具包：.npmrc 里的镜像地址会被 npm 以 npm_config_* 环境变量的形式
+#     注入给 electron-builder，所以这里同样用 npm_config_* 覆盖回官方地址
+#   - ELECTRON_SKIP_BINARY_DOWNLOAD：npm ci 时不下载 Electron 的运行时（用不到：打包时 electron-builder 按架构
+#     自己下载，冒烟启动的也是打出来的应用），省一百多兆下载
+# Python 依赖同理直接走 PyPI（仓库里没有配置镜像）。
+env:
+  npm_config_registry: https://registry.npmjs.org/
+  npm_config_replace_registry_host: always
+  npm_config_electron_mirror: https://github.com/electron/electron/releases/download/
+  npm_config_electron_builder_binaries_mirror: https://github.com/electron-userland/electron-builder-binaries/releases/download/
+  ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+
+jobs:
+  engine:
+    name: engine + tests (${{ matrix.os }} / ${{ matrix.arch }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: code
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-2025
+            arch: x64
+          - os: windows-11-arm
+            arch: arm64
+          - os: macos-15
+            arch: arm64
+          - os: macos-15-intel
+            arch: x64
+
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 安装 Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: code/package-lock.json
+
+      - name: 安装 Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: 安装 uv
+        # 必须写完整版本号：setup-uv 从 v9 起不再提供 v10 这种只写主版本的浮动标签，写 @v10 会找不到
+        uses: astral-sh/setup-uv@v10.4.2
+
+      - name: 安装 npm 依赖
+        run: npm ci
+
+      - name: 创建 backend/.venv 并安装后端依赖
+        # 用 requirements.lock.txt 约束版本：那是实际测过的一套（后端测试和本机打出的安装包用的都是它），
+        # 构建不会因为某个依赖当天发了新版而和测过的版本不一样。清单里没有的依赖（比如 Windows 上
+        # PyInstaller 需要的 pefile、pywin32-ctypes）照常解析。
+        run: |
+          uv venv backend/.venv --python 3.12 --allow-existing
+          uv pip install --python backend/.venv -r backend/requirements-dev.txt -c backend/requirements.lock.txt
+
+      - name: 前端与 Electron 类型检查（含模板严格检查）
+        run: npm run typecheck
+
+      - name: 后端测试（pytest）
+        run: npm test
+
+      - name: 构建引擎（PyInstaller，本机架构）
+        run: npm run engine:build
+
+      # 用通配符上传，产物里才保留 engine-<arch> 这一层目录名
+      - name: 上传引擎
+        uses: actions/upload-artifact@v4
+        with:
+          name: engine-${{ runner.os }}-${{ matrix.arch }}
+          if-no-files-found: error
+          retention-days: 3
+          path: code/dist/engine-*
+
+  package:
+    name: package (${{ matrix.os }})
+    needs: engine
+    runs-on: ${{ matrix.os }}
+    # 两个架构一起打：Windows 要出 3 个安装包和 3 个便携版（x64、arm64、二合一），每个都要压缩一遍
+    timeout-minutes: 75
+    defaults:
+      run:
+        working-directory: code
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-2025
+          - os: macos-15
+
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 安装 Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: code/package-lock.json
+
+      - name: 安装 Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: 安装 uv
+        uses: astral-sh/setup-uv@v10.4.2
+
+      - name: 安装 npm 依赖
+        run: npm ci
+
+      # 冒烟要起演示 VNC 服务端，需要后端的依赖
+      - name: 创建 backend/.venv 并安装后端依赖
+        run: |
+          uv venv backend/.venv --python 3.12 --allow-existing
+          uv pip install --python backend/.venv -r backend/requirements-dev.txt -c backend/requirements.lock.txt
+
+      - name: 汇总同一系统两个架构的引擎
+        uses: actions/download-artifact@v4
+        with:
+          pattern: engine-${{ runner.os }}-*
+          path: code/dist
+          merge-multiple: true
+
+      - name: 打包应用（vite + tsc + electron-builder，只打有引擎的架构）
+        env:
+          CSC_LINK: ${{ secrets.CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          # scripts/dist.mjs 默认 --publish never：本地与 CI 都只打包不发布；发布由下面的 release 任务统一完成
+        run: npm run dist
+
+      # 真实启动刚打出来的应用：后端就绪、并连上一台演示主机出第一帧画面。
+      # 这一步还没在 GitHub 的机器上跑过，先设为不阻断构建；在 Actions 里确认能稳定通过后去掉 continue-on-error。
+      - name: 冒烟：启动打包出来的应用并真实连接演示主机
+        continue-on-error: true
+        run: npm run smoke -- --app
+
+      # Windows：OpenVNCForMe-Setup-<版本>-x64.exe / -arm64.exe（安装包）、OpenVNCForMe-<版本>-x64.exe / -arm64.exe（便携版），
+      #        以及两个架构二合一的 OpenVNCForMe-Setup-<版本>.exe、OpenVNCForMe-<版本>.exe；latest.yml 同时列出这些文件，
+      #        自动更新按本机架构挑名字里带对应架构的那个。
+      # macOS：OpenVNCForMe-<版本>-x64-mac.dmg / -arm64-mac.dmg 和同名 zip（zip 供自动更新用）。
+      - name: 上传构建产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ matrix.os }}
+          if-no-files-found: error
+          retention-days: 7
+          path: |
+            dist/release/*.exe
+            dist/release/*.dmg
+            dist/release/*.zip
+            dist/release/*.blockmap
+            dist/release/latest*.yml
+
+  release:
+    name: 发布 GitHub Release
+    needs: package
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - name: 下载全部构建产物
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: 挂到 GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: release-assets/**
+          generate_release_notes: true
+          fail_on_unmatched_files: true

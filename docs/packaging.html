@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>跨平台打包与发布 · OpenVNCForMe 文档</title>
+<link rel="stylesheet" href="doc.css?v=2">
+</head>
+<body>
+<main class="doc">
+
+  <h1>Windows 与 macOS 全版本打包发布</h1>
+  <p class="lead">通过 Electron Builder + Python 独立侧车打包方案，实现 Windows 与 macOS 全架构开箱即用分发，用户无需安装 Python 环境。</p>
+
+  <h2>目标平台与产物矩阵</h2>
+  <table>
+    <thead>
+      <tr><th>操作系统</th><th>支持版本</th><th>CPU 架构</th><th>打包产物</th><th>适用场景</th></tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>Windows</strong></td>
+        <td>Windows 10 (1809+) / Windows 11</td>
+        <td><code>x64</code>（64位主流）</td>
+        <td><code>OpenVNCForMe-Setup-版本-x64.exe</code>（安装包）<br><code>OpenVNCForMe-版本-x64.exe</code>（便携版）</td>
+        <td>安装包可选安装目录、建桌面和开始菜单快捷方式、可卸载、自动更新；便携版是单个 exe，双击即用，不安装、不写注册表。</td>
+      </tr>
+      <tr>
+        <td><strong>Windows ARM</strong></td>
+        <td>Windows 11 ARM</td>
+        <td><code>arm64</code></td>
+        <td><code>OpenVNCForMe-Setup-版本-arm64.exe</code><br><code>OpenVNCForMe-版本-arm64.exe</code></td>
+        <td>Surface Pro X / Snapdragon X Elite 等 ARM 笔记本。Windows 11 ARM 也能用系统自带的 x64 模拟运行 x64 版，arm64 版是原生、更快。</td>
+      </tr>
+      <tr>
+        <td><strong>Windows 二合一</strong></td>
+        <td>同上</td>
+        <td><code>x64</code> + <code>arm64</code></td>
+        <td><code>OpenVNCForMe-Setup-版本.exe</code><br><code>OpenVNCForMe-版本.exe</code></td>
+        <td>不确定对方的电脑是哪种 CPU 时发这一个，安装时自动选对的那套。里面两套都有，体积约是单个架构的两倍。</td>
+      </tr>
+      <tr>
+        <td><strong>macOS Apple Silicon</strong></td>
+        <td>macOS 12 Monterey – macOS 15+</td>
+        <td><code>arm64</code> (M1/M2/M3/M4)</td>
+        <td><code>OpenVNCForMe-版本-arm64-mac.dmg</code><br><code>OpenVNCForMe-版本-arm64-mac.zip</code></td>
+        <td>Apple Silicon 原生最高性能版本。zip 给自动更新用。</td>
+      </tr>
+      <tr>
+        <td><strong>macOS Intel</strong></td>
+        <td>macOS 12 Monterey – macOS 15+</td>
+        <td><code>x64</code></td>
+        <td><code>OpenVNCForMe-版本-x64-mac.dmg</code><br><code>OpenVNCForMe-版本-x64-mac.zip</code></td>
+        <td>Intel 芯片 Mac 兼容版本。</td>
+      </tr>
+      <tr>
+        <td><strong>macOS 通用包</strong></td>
+        <td colspan="4">不做 universal 通用包：Python 引擎与 CPU 架构绑定，合并成一个包做不到，所以按架构分别提供。</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <h2>Python 后端侧车（Sidecar）打包流程</h2>
+  <p>为避免用户本机缺少 Python 或依赖冲突，构建阶段先将 <code>backend/</code> 打包为对应架构的独立可执行目录，再由 <code>electron-builder</code> 的 <code>extraResources</code> 一起打入客户端安装包。</p>
+
+  <div class="diagram">
+    <div class="dg-layer">
+      <div class="dg-tag dg-t-green">步骤 1</div>
+      <div class="dg-layer-body">
+        <div class="dg-row">
+          <div class="dg-box dg-c-green"><b>PyInstaller</b><span>按本机架构冻结 Python 后端</span></div>
+          <div class="dg-h"><i>产出</i></div>
+          <div class="dg-box dg-c-green"><b>openvnc-engine</b><span>独立可执行程序 + 精简依赖</span></div>
+        </div>
+      </div>
+    </div>
+    <div class="dg-layer">
+      <div class="dg-tag dg-t-violet">步骤 2</div>
+      <div class="dg-layer-body">
+        <div class="dg-row">
+          <div class="dg-box dg-c-violet"><b>Vite Build</b><span>打包 Vue 3 静态资源</span></div>
+          <div class="dg-h"><i>注入</i></div>
+          <div class="dg-box dg-c-blue"><b>electron-builder</b><span>合并 Electron + 前端 + 侧车</span></div>
+        </div>
+      </div>
+    </div>
+    <div class="dg-layer">
+      <div class="dg-tag dg-t-amber">步骤 3</div>
+      <div class="dg-layer-body">
+        <div class="dg-row">
+          <div class="dg-box dg-c-amber"><b>签名与公证</b><span>Apple Notarize / Win 代码签名</span></div>
+          <div class="dg-h"><i>发布</i></div>
+          <div class="dg-box dg-c-amber"><b>GitHub Releases</b><span>自动更新元数据 latest.yml</span></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="callout note"><strong>体积优化建议</strong>使用 <code>PyInstaller --onedir</code>（而非 <code>--onefile</code>）配合 <code>extraResources</code> 放入应用包内，既避免每次启动解压到临时目录的 2–3 秒延迟，也能有效减少 Windows 杀毒软件误报。</div>
+
+  <h2>签名、公证与自动更新</h2>
+  <ul>
+    <li><strong>macOS 签名与公证</strong>：使用 Apple Developer ID Application 证书对 <code>.app</code> 及其内部 Python 侧车二进制（含所有 <code>.so/.dylib</code>）开启 Hardened Runtime 签名，并通过 <code>notarytool</code> 完成 Apple 公证，确保用户双击 <code>.dmg</code> 拖入应用文件夹即可运行，不触发「已损坏/无法验证开发者」拦截。</li>
+    <li><strong>Windows 签名与安装体验</strong>：NSIS 安装包支持中文安装向导、自定义安装路径、一键创建桌面快捷方式；若配置 EV/OV 代码签名证书可消除 SmartScreen 蓝屏提示。</li>
+    <li><strong>自动更新</strong>：集成 <code>electron-updater</code>，启动后静默检查 GitHub Releases 的 <code>latest.yml</code> / <code>latest-mac.yml</code>，发现新版本在界面右上角以温和的晴空蓝胶囊提示，支持后台下载、重启静默升级。</li>
+  </ul>
+
+  <h2>应用图标</h2>
+  <div style="display: flex; gap: 22px; align-items: flex-start; margin: 4px 0 14px">
+    <img src="app-icon.png" width="132" height="132" alt="OpenVNCForMe 应用图标" style="flex: none" />
+    <div>
+      <p style="margin-top: 2px">圆角底沿用应用标志的天蓝 → 靛蓝渐变，上面一台白色显示器；屏幕里是青绿山水和一轮红日，青山上落着一个鼠标指针，合起来就是「远程桌面」。</p>
+      <ul style="margin-bottom: 0">
+        <li><code>icon.icns</code>：macOS 应用图标和 DMG 卷图标，16 → 1024 共 10 档。</li>
+        <li><code>icon.ico</code>：Windows 应用和安装程序的图标，16 → 256 共 7 档。</li>
+        <li><code>icon.png</code>：1024×1024 的母版，开发模式下 Dock 和窗口用它。</li>
+        <li><code>tray-template*.png</code>：macOS 菜单栏的纯黑模板图，系统随深浅色自动配色；<code>tray-color*.png</code>：Windows / Linux 托盘图标。</li>
+      </ul>
+    </div>
+  </div>
+  <div class="callout note"><strong>实现说明</strong>图标文件都在 <code>code/electron/builder/</code> 下，由 <code>code/scripts/make-icons.py</code> 从同一份 1024 的设计稿渲染出来，不要手改：小于 128 像素时会去掉指针、远山这些细节，并给线条留最小像素宽度，16 / 32 像素也认得出来。界面里的标志（标题栏、启动页、首次向导）和浏览器标签页图标也是从这份设计稿渲染的。要改设计，改脚本顶部的坐标和颜色，再运行 <code>backend/.venv/bin/python scripts/make-icons.py</code>（加 <code>--preview</code> 只出预览图，不改文件）。macOS 上的效果在本机核对过；Windows 图标只核对了文件里的 7 档，装到 Windows 上的显示效果还没有实际看过。</div>
+
+  <h2>CI/CD 自动化构建流水线（GitHub Actions）</h2>
+  <p>打上 <code>v*</code> Git Tag 后，GitHub Actions 自动并行拉起多平台 Runner 完成全量构建并上传至 GitHub Releases：</p>
+  <p>流水线分两阶段（见仓库根目录的 <code>.github/workflows/build.yml</code>）：</p>
+  <ol>
+    <li><strong>engine</strong>：四台机器各自跑类型检查与后端测试，并构建<strong>本机架构</strong>的 PyInstaller 引擎，上传 <code>dist/engine-&lt;arch&gt;</code>。</li>
+    <li><strong>package</strong>：Windows 与 macOS 各一台打包机，把同一系统两个架构的引擎汇总到 <code>dist/</code> 后一次打包。这样两个架构的安装包都带着各自的引擎，自动更新用的 <code>latest.yml</code> / <code>latest-mac.yml</code> 也同时覆盖两个架构。</li>
+    <li>打包完对<strong>刚打出来的真实应用</strong>做冒烟：启动、后端就绪、连上演示主机出画面。</li>
+  </ol>
+  <div class="callout warn">
+<strong>为什么这样拆</strong>PyInstaller 引擎只能在同架构的机器上构建。如果每台机器各自打全部架构，另一个架构的安装包里就没有引擎，装上会报「侧车引擎不存在」；而且各任务各出一份 <code>latest*.yml</code> 会互相覆盖。另外 <code>extraResources</code> 的 <code>from</code> 不是通配符，写成 <code>dist/engine-*</code> 会被当成字面路径，找不到时只打一条警告、照样打包成功，结果就是整个应用包里没有引擎。所以 <code>npm run dist</code> 在打包后会逐个架构核对引擎：先确认可执行文件在，再把包里的引擎目录和 <code>dist/</code> 下的逐项比对（路径、大小、内容摘要、符号链接的指向），解包目录、DMG、zip 里各比一遍，缺一个文件都直接失败；<code>-- --verify-only</code> 只核对不打包（加 <code>--release-dir 目录</code> 可以核对别处的产物）。Windows 上安装包内部没法逐项核对，只核对解包目录里的引擎。只看可执行文件是不够的：实测碰到过一次打包成功、可执行文件也在，但应用包里的引擎少了 21 个文件（numpy 的 C 扩展全在里面），装上后后端一起动就报缺模块。那一次的原因没有定位到，之后多次重打都是完整的，所以改成逐项核对来兜底。每个包只应带自己架构的引擎：核对时会检查包里没有别的架构的引擎，DMG / zip 文件名里标的架构要和包里的一致。</div>
+  <div class="callout warn">
+<strong>一次打两个架构时的三个坑</strong>本机只构建一个架构的引擎，这三个问题要到云端把两个架构的引擎汇总到一起打包时才会出现，是在 Mac 上用占位引擎把 Windows 的打包流程完整试打一遍才发现的，现在都已改掉。<br>
+① 引擎原来用 <code>engine-*/**/*</code> 整个带上，x64 和 arm64 的应用里各塞了两个引擎，安装包白白大出一份。过滤规则改成 <code>engine-${arch}/**/*</code>，electron-builder 按正在打的架构展开，每个包只带自己的引擎。<br>
+② 两个架构一起打时，electron-builder 默认合成一个安装包，普通 x64 电脑也得把 arm64 那一套一起下载。安装包和便携版的文件名里写上 <code>${arch}</code> 之后，x64、arm64 各出一个；electron-builder 另外还会出一个二合一的（两套都有，给分不清 CPU 的人用）。<br>
+③ 默认文件名带空格（<code>OpenVNCForMe Setup 0.1.0.exe</code>），自动更新清单 <code>latest.yml</code> 里记的却是把空格换成连字符的名字，按清单去下载会找不到文件。文件名统一成不带空格、带架构的写法后两边一致。<br>
+自动更新怎么挑安装包（核对了 electron-updater 的实现）：在 <code>latest.yml</code> 列出的文件里，取第一个名字里含本机架构（<code>x64</code> 或 <code>arm64</code>）的，所以每个架构下载的都是自己的安装包；二合一的只在找不到带架构的文件时才会用到。便携版不列在 <code>latest.yml</code> 里。</div>
+  <div class="callout note">
+<strong>验证情况</strong>（2026-12-11）<br>
+① <strong>macOS Apple Silicon</strong>：本机完整走通。<code>npm run dist</code> 打出 <code>OpenVNCForMe-0.1.0-arm64-mac.dmg</code> 和 zip，打完逐项核对包里的引擎（155 项一致），再对打出来的应用做冒烟：启动、后端就绪、连上演示主机出画面。<br>
+② <strong>Windows 的打包配置</strong>：PyInstaller 引擎不能跨平台构建，所以先在 Mac 上用占位文件顶替引擎，把 Windows 的打包流程完整试打了一遍。x64 和 arm64 各一套都能打出来：应用主程序、安装包、便携版里嵌入的图标是这份设计（16 → 256 共 7 档，和 <code>icon.ico</code> 逐档一致），版本信息正确，每个包只带自己架构的引擎。窗口样式（去掉系统边框、标题栏里自己画按钮）是把窗口强制成无边框来模拟核对的：布局正常，最小化 / 最大化 / 还原点了都有反应。<br>
+③ <strong>CI 工作流</strong>：还没有在 GitHub 上实际运行过。推送前核对过的：用到的 runner 名称和 action 版本都存在（修掉了一处不存在的版本标签）；锁定的 39 个 Python 依赖里 9 个带二进制扩展的（numpy、pillow、cryptography、bcrypt 等）都有 Python 3.12 的 Windows x64 / arm64 现成包，云端不用编译；把要提交的文件导出到干净目录，按工作流同样的步骤和环境变量在本机走了一遍（<code>npm ci</code>、装依赖、类型检查、后端 219 项测试、构建引擎），全部通过。<br>
+<strong>还没验证的</strong>：真正的 Windows 引擎没有构建过，Windows 安装包没有在 Windows 上安装和运行过，后端测试也没有在 Windows 上跑过；Intel Mac 同样没有环境。用鼠标拖动标题栏移动窗口（macOS 和 Windows 共用同一段声明）没有自动化验证，调试协议合成的事件走不到系统处理拖动的那一步。<br>
+<strong>签名与公证</strong>：没有证书，只验证了「没有凭据时自动跳过、照常打包」。安装包没有签名：Windows 上首次运行会出现 SmartScreen 的「Windows 已保护你的电脑」，要点「更多信息 → 仍要运行」；macOS 上会被 Gatekeeper 拦截。</div>
+
+</main>
+<script src="doc-helper.js"></script>
+</body>
+</html>

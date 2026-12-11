@@ -1,0 +1,44 @@
+{
+  "name": "openvncforme",
+  "productName": "OpenVNCForMe",
+  "version": "0.1.0",
+  "private": true,
+  "description": "OpenVNCForMe —— 中国版现代化 VNC 客户端（Electron + Vue 3 + Python）",
+  "author": "AceSpilker",
+  "license": "UNLICENSED",
+  "main": "dist-electron/electron/main/index.js",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "typecheck": "vue-tsc --noEmit -p frontend/tsconfig.json && tsc --noEmit -p electron/tsconfig.json",
+    "build:renderer": "vite build --config frontend/vite.config.ts",
+    "build:electron": "tsc -p electron/tsconfig.json",
+    "build": "npm run build:renderer && npm run build:electron",
+    "backend:setup": "node scripts/backend-setup.mjs",
+    "test": "node scripts/run-tests.mjs",
+    "engine:build": "node scripts/build-engine.mjs",
+    "dev:web": "node scripts/dev.mjs web",
+    "dev": "node scripts/dev.mjs electron",
+    "start": "electron .",
+    "smoke": "node scripts/smoke.mjs",
+    "e2e": "node e2e/run.mjs",
+    "dist": "npm run build && node scripts/dist.mjs"
+  },
+  "dependencies": {
+    "@element-plus/icons-vue": "2.3.2",
+    "electron-updater": "6.8.11",
+    "element-plus": "2.14.9",
+    "pinia": "3.0.4",
+    "vue": "3.5.47"
+  },
+  "devDependencies": {
+    "@types/node": "^24.10.0",
+    "@vitejs/plugin-vue": "6.1.1",
+    "electron": "45.6.2",
+    "electron-builder": "26.18.0",
+    "typescript": "5.9.3",
+    "vite": "7.3.8",
+    "vue-tsc": "3.4.1"
+  }
+}

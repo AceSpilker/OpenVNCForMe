@@ -1,0 +1,36 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "strict": true,
+    "noEmit": true,
+    "skipLibCheck": true,
+    "esModuleInterop": true,
+    "isolatedModules": true,
+    "verbatimModuleSyntax": true,
+    "useDefineForClassFields": true,
+    "resolveJsonModule": true,
+    "forceConsistentCasingInFileNames": true,
+    "noFallthroughCasesInSwitch": true,
+    "baseUrl": ".",
+    "paths": {
+      "@/*": ["src/*"],
+      "@shared/*": ["../shared/*"]
+    }
+  },
+  // 模板严格检查：模板里用了没 import 的组件、拼错的指令、组件上不存在的属性都要在类型检查阶段报错。
+  // 否则 Vue 会把没 import 的组件当成未知 HTML 元素静默渲染
+  // （分屏墙画布曾因此整块不显示，而类型检查照样通过）。
+  // 「未知事件」与严格 v-model 不开：Element Plus 组件上的原生事件透传（如 el-input 的 @keyup）
+  // 是合法用法，开了全是误报。
+  "vueCompilerOptions": {
+    "checkUnknownComponents": true,
+    "checkUnknownDirectives": true,
+    "checkUnknownProps": true,
+    // 这些原生属性会原样透传到组件根元素，不算「未知属性」
+    "htmlAttributes": ["aria-*", "title", "data-*", "role", "tabindex"]
+  },
+  "include": ["src"]
+}

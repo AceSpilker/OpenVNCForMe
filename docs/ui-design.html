@@ -1,0 +1,536 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>视觉规范与交互原型 · OpenVNCForMe 文档</title>
+<link rel="stylesheet" href="doc.css?v=2">
+<style>
+/* ===== 色彩色板展示 ===== */
+.swatch-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(175px, 1fr));
+  gap: 12px;
+  margin: 0 0 22px;
+}
+.swatch {
+  border: 1px solid #e5e9f0;
+  border-radius: 12px;
+  overflow: hidden;
+  background: #fff;
+  box-shadow: 0 2px 6px rgba(15, 23, 42, .04);
+}
+.swatch-color {
+  height: 56px;
+  display: flex;
+  align-items: flex-end;
+  padding: 6px 10px;
+  font-size: 11px;
+  font-weight: 650;
+  letter-spacing: .3px;
+}
+.swatch-info { padding: 9px 11px; }
+.swatch-info b { display: block; font-size: 13px; color: #1e293b; }
+.swatch-info span { display: block; font-size: 11.5px; color: #64748b; margin-top: 2px; }
+
+/* ===== 高保真桌面客户端原型容器 ===== */
+.proto-wrap {
+  margin: 0 0 28px;
+  border-radius: 16px;
+  border: 1px solid #dce3ee;
+  background: #f1f5f9;
+  box-shadow: 0 14px 36px rgba(15, 23, 42, .09), 0 2px 6px rgba(15, 23, 42, .04);
+  overflow: hidden;
+  font-size: 13px;
+  color: #1e293b;
+}
+.proto-titlebar {
+  height: 40px;
+  background: linear-gradient(90deg, #ffffff 0%, #f4f9ff 55%, #f5f3ff 100%);
+  border-bottom: 1px solid #e2e8f0;
+  display: flex;
+  align-items: center;
+  padding: 0 14px;
+  gap: 12px;
+}
+.mac-dots { display: flex; gap: 7px; }
+.mac-dots i { width: 11px; height: 11px; border-radius: 50%; display: block; }
+.mac-dots .d-r { background: #ff5f57; }
+.mac-dots .d-y { background: #febc2e; }
+.mac-dots .d-g { background: #28c840; }
+
+.proto-brand {
+  display: flex; align-items: center; gap: 7px; font-weight: 700; font-size: 13px; color: #0f172a;
+}
+.proto-brand-badge {
+  width: 22px; height: 22px; border-radius: 7px;
+  background: linear-gradient(135deg, #0ea5e9, #6366f1);
+  color: #fff; font-size: 11px; display: flex; align-items: center; justify-content: center;
+  font-weight: 800; box-shadow: 0 2px 6px rgba(14,165,233,.35);
+}
+.proto-quick {
+  flex: 1; max-width: 420px; margin: 0 auto;
+  display: flex; align-items: center; gap: 6px;
+  background: #fff; border: 1px solid #cbd5e1; border-radius: 9px;
+  padding: 4px 6px 4px 10px;
+  box-shadow: inset 0 1px 2px rgba(15,23,42,.03);
+}
+.proto-quick span { flex: 1; font-size: 12px; color: #64748b; font-family: ui-monospace, monospace; }
+.proto-quick-btn {
+  background: linear-gradient(135deg, #0ea5e9, #0284c7);
+  color: #fff; font-size: 11.5px; font-weight: 600;
+  padding: 3px 10px; border-radius: 6px; white-space: nowrap;
+}
+.proto-top-actions { display: flex; gap: 6px; }
+.proto-icon-btn {
+  padding: 4px 9px; border-radius: 7px; background: #fff; border: 1px solid #e2e8f0;
+  font-size: 11.5px; color: #475569; font-weight: 500;
+}
+
+/* 原型一：主窗口连接管理 */
+.proto-body { display: flex; min-height: 430px; background: #f8fafc; }
+.proto-sidebar {
+  width: 205px; flex: none;
+  background: #ffffff;
+  border-right: 1px solid #e6ecf5;
+  padding: 14px 10px;
+  display: flex; flex-direction: column; gap: 14px;
+}
+.proto-nav-sec { font-size: 11px; font-weight: 700; color: #94a3b8; padding: 0 8px 4px; letter-spacing: .4px; }
+.proto-nav-item {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 7px 10px; border-radius: 9px; font-size: 12.5px; color: #334155;
+  margin-bottom: 2px;
+}
+.proto-nav-item.active {
+  background: linear-gradient(90deg, #e0f2fe, #eff6ff);
+  color: #0369a1; font-weight: 650;
+}
+.proto-pill {
+  font-size: 10.5px; padding: 1px 7px; border-radius: 99px; font-weight: 650;
+}
+.p-sky    { background: #e0f2fe; color: #0284c7; }
+.p-rose   { background: #ffe4e6; color: #e11d48; }
+.p-amber  { background: #fef3c7; color: #d97706; }
+.p-emerald{ background: #d1fae5; color: #059669; }
+.p-violet { background: #ede9fe; color: #7c3aed; }
+
+.proto-main { flex: 1; padding: 16px 18px; min-width: 0; }
+.proto-toolbar {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  margin-bottom: 14px; flex-wrap: wrap;
+}
+.proto-toolbar-left { display: flex; align-items: center; gap: 8px; }
+.proto-toolbar-left h4 { margin: 0; font-size: 15px; color: #0f172a; }
+.proto-filter-chips { display: flex; gap: 6px; flex-wrap: wrap; }
+.chip {
+  font-size: 11.5px; padding: 3px 10px; border-radius: 99px; border: 1px solid #e2e8f0;
+  background: #fff; color: #475569; font-weight: 500;
+}
+.chip.on { background: #0284c7; border-color: #0284c7; color: #fff; }
+.btn-primary {
+  background: linear-gradient(135deg, #0ea5e9, #0284c7);
+  color: #fff; padding: 6px 13px; border-radius: 9px; font-size: 12px; font-weight: 650;
+  box-shadow: 0 3px 10px rgba(2,132,199,.25);
+}
+
+.host-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(215px, 1fr));
+  gap: 13px;
+}
+.host-card {
+  background: #fff;
+  border: 1px solid #e5ebf3;
+  border-radius: 13px;
+  overflow: hidden;
+  box-shadow: 0 2px 8px rgba(15,23,42,.04);
+  display: flex; flex-direction: column;
+}
+.host-thumb {
+  height: 92px;
+  position: relative;
+  padding: 10px;
+  display: flex; flex-direction: column; justify-content: space-between;
+}
+.thumb-win  { background: linear-gradient(135deg, #dbeafe 0%, #e0f2fe 50%, #ede9fe 100%); }
+.thumb-mac  { background: linear-gradient(135deg, #fce7f3 0%, #ede9fe 55%, #e0f2fe 100%); }
+.thumb-lin  { background: linear-gradient(135deg, #d1fae5 0%, #ccfbf1 55%, #e0f2fe 100%); }
+.thumb-pi   { background: linear-gradient(135deg, #fef3c7 0%, #ffedd5 55%, #ffe4e6 100%); }
+
+.thumb-top { display: flex; justify-content: space-between; align-items: center; }
+.env-badge {
+  font-size: 10.5px; font-weight: 700; padding: 2px 8px; border-radius: 99px;
+  background: rgba(255,255,255,.88); backdrop-filter: blur(4px);
+}
+.env-prod { color: #e11d48; }
+.env-dev  { color: #059669; }
+.env-mac  { color: #7c3aed; }
+.env-nas  { color: #d97706; }
+
+.rtt-badge {
+  font-size: 10.5px; font-weight: 650; padding: 2px 7px; border-radius: 99px;
+  background: rgba(255,255,255,.9); color: #059669; display: inline-flex; align-items: center; gap: 4px;
+}
+.rtt-badge.off { color: #94a3b8; }
+.dot { width: 6px; height: 6px; border-radius: 50%; display: inline-block; }
+.dot-on  { background: #10b981; }
+.dot-off { background: #cbd5e1; }
+
+.thumb-mini-win {
+  background: rgba(255,255,255,.72);
+  border: 1px solid rgba(255,255,255,.9);
+  border-radius: 6px;
+  height: 44px;
+  padding: 6px 8px;
+  font-size: 10px;
+  color: #475569;
+  display: flex; align-items: center; justify-content: space-between;
+}
+.host-meta { padding: 10px 12px 12px; }
+.host-name { font-size: 13.5px; font-weight: 700; color: #0f172a; margin-bottom: 3px; }
+.host-addr { font-size: 11.5px; color: #64748b; font-family: ui-monospace, monospace; margin-bottom: 8px; }
+.host-foot { display: flex; align-items: center; justify-content: space-between; }
+.host-tags { display: flex; gap: 4px; }
+.mini-tag { font-size: 10px; padding: 1px 6px; border-radius: 5px; background: #f1f5f9; color: #475569; }
+.conn-btn {
+  font-size: 11.5px; font-weight: 650; color: #0284c7; background: #e0f2fe;
+  padding: 3px 10px; border-radius: 7px;
+}
+
+/* 原型二：多标签远程桌面会话 */
+.proto-tabs {
+  display: flex; align-items: center; gap: 4px;
+  background: #edf2f7; padding: 6px 10px 0; border-bottom: 1px solid #dbe3ee;
+}
+.ptab {
+  padding: 6px 13px; border-radius: 9px 9px 0 0; font-size: 12px; color: #475569;
+  display: flex; align-items: center; gap: 6px; background: rgba(255,255,255,.55);
+}
+.ptab.active {
+  background: #ffffff; color: #0f172a; font-weight: 650;
+  border: 1px solid #dbe3ee; border-bottom-color: #fff; margin-bottom: -1px;
+}
+.session-stage {
+  position: relative;
+  min-height: 360px;
+  background: linear-gradient(135deg, #e0f2fe 0%, #ede9fe 50%, #dcfce7 100%);
+  padding: 18px;
+  display: flex; flex-direction: column; align-items: center; justify-content: space-between;
+}
+.float-bar {
+  background: rgba(255, 255, 255, .92);
+  backdrop-filter: blur(10px);
+  border: 1px solid #dbe3ee;
+  border-radius: 99px;
+  padding: 6px 14px;
+  display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+  box-shadow: 0 8px 24px rgba(15, 23, 42, .10);
+}
+.fb-item {
+  font-size: 11.5px; font-weight: 600; color: #334155;
+  padding: 3px 9px; border-radius: 99px; background: #f8fafc; border: 1px solid #e2e8f0;
+}
+.fb-item.sky    { background: #e0f2fe; border-color: #bae6fd; color: #0369a1; }
+.fb-item.emerald{ background: #d1fae5; border-color: #a7f3d0; color: #047857; }
+.fb-item.violet { background: #ede9fe; border-color: #ddd6fe; color: #6d28d9; }
+.fb-item.rose   { background: #ffe4e6; border-color: #fecdd3; color: #be123c; }
+
+.remote-desktop-mock {
+  width: 92%; max-width: 680px;
+  background: #ffffff;
+  border: 1px solid #cbd5e1;
+  border-radius: 12px;
+  box-shadow: 0 12px 30px rgba(15, 23, 42, .12);
+  overflow: hidden;
+  margin: 16px 0;
+}
+.rd-bar {
+  background: #f8fafc; border-bottom: 1px solid #e2e8f0;
+  padding: 7px 12px; font-size: 11.5px; color: #475569;
+  display: flex; justify-content: space-between;
+}
+.rd-content {
+  padding: 18px; display: grid; grid-template-columns: 1.2fr 1fr; gap: 14px;
+}
+.rd-panel {
+  border: 1px solid #e2e8f0; border-radius: 9px; padding: 12px; background: #f8fafc;
+}
+.rd-panel b { display: block; font-size: 12px; margin-bottom: 6px; color: #0f172a; }
+.rd-panel p { margin: 0; font-size: 11.5px; color: #64748b; line-height: 1.6; }
+
+.session-hud {
+  width: 100%; display: flex; justify-content: space-between; align-items: center;
+  font-size: 11.5px; color: #334155;
+}
+.hud-pill {
+  background: rgba(255,255,255,.88); border: 1px solid #dbe3ee;
+  padding: 4px 11px; border-radius: 99px; font-weight: 600;
+}
+</style>
+</head>
+<body>
+<main class="doc">
+
+  <h1>视觉规范与交互原型</h1>
+  <p class="lead">围绕「浅色、通透、层次丰富、不单调」的视觉目标，建立多语义清爽配色体系，并提供基于 Vue 3 + Element Plus 的全画面可点击高保真交互原型。</p>
+
+  <div class="callout tip">
+    <strong>可点击原型（Vue 3 + Element Plus 本地化）</strong>
+    下方直接内嵌了基于 <strong>Vue 3 + Element Plus</strong>（依赖已本地化至 <code>docs/vendor/</code>）的桌面端交互原型。
+    也可以在左侧目录点击「交互式完整原型 (Element Plus)」在阅读区全幅体验。
+    <strong>覆盖说明：</strong>现有 31 个画面入口，涵盖主工作区、连接状态/安全弹层、4 Tab 配置抽屉与效率工具。其中 7 个目前是示意或偏薄的弹窗（独立窗口、固定组合键、导入导出、网络唤醒表单、会话小结、检查更新、性能面板），尚未实现的部分有：自定义宏录制、导入向导与导出对话框、整页式设置中心、拟真远程桌面画面，以及会话小结/性能数据接入真实会话状态。
+  </div>
+
+  <h2>在线交互式完整原型（可直接点击操作）</h2>
+  <p>点击下方快捷按钮可直接切换内嵌原型中的对应画面：</p>
+  <div style="margin:0 0 14px;display:flex;flex-wrap:wrap;gap:6px;">
+    <button type="button" onclick="document.getElementById('protoFrame').src='prototype.html#screen=home-card'" style="padding:4px 10px;border:1px solid #cbd5e1;border-radius:99px;background:#fff;cursor:pointer;font-size:12px;">连接中心(卡片)</button>
+    <button type="button" onclick="document.getElementById('protoFrame').src='prototype.html#screen=home-table'" style="padding:4px 10px;border:1px solid #cbd5e1;border-radius:99px;background:#fff;cursor:pointer;font-size:12px;">连接中心(列表)</button>
+    <button type="button" onclick="document.getElementById('protoFrame').src='prototype.html#screen=session'" style="padding:4px 10px;border:1px solid #cbd5e1;border-radius:99px;background:#fff;cursor:pointer;font-size:12px;">远程桌面会话</button>
+    <button type="button" onclick="document.getElementById('protoFrame').src='prototype.html#screen=annotate'" style="padding:4px 10px;border:1px solid #cbd5e1;border-radius:99px;background:#fff;cursor:pointer;font-size:12px;">自由画笔标注</button>
+    <button type="button" onclick="document.getElementById('protoFrame').src='prototype.html#screen=wall'" style="padding:4px 10px;border:1px solid #cbd5e1;border-radius:99px;background:#fff;cursor:pointer;font-size:12px;">分屏监控墙</button>
+    <button type="button" onclick="document.getElementById('protoFrame').src='prototype.html#screen=connecting'" style="padding:4px 10px;border:1px solid #cbd5e1;border-radius:99px;background:#fff;cursor:pointer;font-size:12px;">连接进度</button>
+    <button type="button" onclick="document.getElementById('protoFrame').src='prototype.html#screen=tls-cert'" style="padding:4px 10px;border:1px solid #cbd5e1;border-radius:99px;background:#fff;cursor:pointer;font-size:12px;">TLS 证书信任</button>
+    <button type="button" onclick="document.getElementById('protoFrame').src='prototype.html#screen=drawer-sec'" style="padding:4px 10px;border:1px solid #cbd5e1;border-radius:99px;background:#fff;cursor:pointer;font-size:12px;">SSH 跳板配置</button>
+    <button type="button" onclick="document.getElementById('protoFrame').src='prototype.html#screen=sftp'" style="padding:4px 10px;border:1px solid #cbd5e1;border-radius:99px;background:#fff;cursor:pointer;font-size:12px;">SFTP 双栏传文件</button>
+    <button type="button" onclick="document.getElementById('protoFrame').src='prototype.html#screen=lan'" style="padding:4px 10px;border:1px solid #cbd5e1;border-radius:99px;background:#fff;cursor:pointer;font-size:12px;">局域网扫描</button>
+    <button type="button" onclick="document.getElementById('protoFrame').src='prototype.html#screen=settings'" style="padding:4px 10px;border:1px solid #cbd5e1;border-radius:99px;background:#fff;cursor:pointer;font-size:12px;">系统设置(换肤)</button>
+    <button type="button" onclick="document.getElementById('protoFrame').src='prototype.html#screen=lock'" style="padding:4px 10px;border:1px solid #cbd5e1;border-radius:99px;background:#fff;cursor:pointer;font-size:12px;">主密码锁屏</button>
+  </div>
+  <div style="margin:0 0 28px;border:1px solid #cbd5e1;border-radius:14px;overflow:hidden;box-shadow:0 12px 32px rgba(15,23,42,.10);background:#fff;">
+    <iframe id="protoFrame" src="prototype.html" style="width:100%;height:720px;border:0;display:block;" title="OpenVNCForMe 交互式完整原型"></iframe>
+  </div>
+
+  <h2>配色方案：晴空多层次浅色系</h2>
+  <p>传统浅色工具容易陷入「大片惨白 + 冰冷灰」的单调感。OpenVNCForMe 采用<strong>微冷云白画布 + 晴空青蓝主色 + 四大高辨识度语义辅助色</strong>，通过低饱和柔光背景与高饱和点缀色的对比，让界面既耐看护眼、又富有现代活力。</p>
+
+  <div class="swatch-grid">
+    <div class="swatch">
+      <div class="swatch-color" style="background:linear-gradient(135deg,#38bdf8,#0284c7);color:#fff;">#0284C7</div>
+      <div class="swatch-info"><b>主品牌 · 晴空青蓝</b><span>主按钮、选中态、链接、焦点边框</span></div>
+    </div>
+    <div class="swatch">
+      <div class="swatch-color" style="background:linear-gradient(135deg,#34d399,#059669);color:#fff;">#059669</div>
+      <div class="swatch-info"><b>在线与成功 · 翡翠绿</b><span>主机在线、低延迟、连接成功、测试标签</span></div>
+    </div>
+    <div class="swatch">
+      <div class="swatch-color" style="background:linear-gradient(135deg,#a78bfa,#7c3aed);color:#fff;">#7C3AED</div>
+      <div class="swatch-info"><b>隧道与高级 · 薰衣草紫</b><span>SSH 跳板隧道、macOS ARD、加密通道</span></div>
+    </div>
+    <div class="swatch">
+      <div class="swatch-color" style="background:linear-gradient(135deg,#fbbf24,#d97706);color:#fff;">#D97706</div>
+      <div class="swatch-info"><b>提醒与预发 · 活力琥珀</b><span>高延迟预警、只读观察、预发/NAS 标签</span></div>
+    </div>
+    <div class="swatch">
+      <div class="swatch-color" style="background:linear-gradient(135deg,#fb7185,#e11d48);color:#fff;">#E11D48</div>
+      <div class="swatch-info"><b>生产与危险 · 珊瑚红</b><span>生产环境警示、断开/删除、断线告警</span></div>
+    </div>
+    <div class="swatch">
+      <div class="swatch-color" style="background:#f8fafc;color:#475569;border-bottom:1px solid #e2e8f0;">#F8FAFC / #FFFFFF</div>
+      <div class="swatch-info"><b>层次画布 · 云白双层</b><span>主背景 #F8FAFC + 卡片/侧栏纯白 #FFFFFF</span></div>
+    </div>
+  </div>
+
+  <h2>Design Tokens 与基础规范</h2>
+  <table>
+    <thead>
+      <tr><th>维度</th><th>规范值</th><th>设计说明</th></tr>
+    </thead>
+    <tbody>
+      <tr><td><strong>字体栈</strong></td><td><code>SF Pro SC / PingFang SC / Microsoft YaHei / Inter</code></td><td>macOS 与 Windows 各自呈现最清晰的中文渲染；IP/端口/延迟统一用等宽字体。</td></tr>
+      <tr><td><strong>圆角体系</strong></td><td>窗口卡片 <code>13px</code>、按钮/输入框 <code>9px</code>、标签徽章 <code>99px</code></td><td>温和圆润的现代桌面质感，与 macOS Sonoma / Windows 11 视觉语言自然融合。</td></tr>
+      <tr><td><strong>阴影与玻璃</strong></td><td>卡片 <code>0 2px 8px rgba(15,23,42,.04)</code>；悬浮栏 <code>backdrop-filter: blur(10px)</code></td><td>用极轻的弥散阴影替代厚重边框，悬浮工具条采用毛玻璃避免遮挡远程画面。</td></tr>
+      <tr><td><strong>图标风格</strong></td><td><code>Lucide Icons</code>（1.75px 线性图标）+ 彩色系统标识</td><td>统一线性精致感，操作系统（Win/Mac/Linux/树莓派）使用柔和彩色图标区分。</td></tr>
+    </tbody>
+  </table>
+
+  <div class="callout warn"><strong>注意</strong>下面两段是设计初期的<strong>静态草图</strong>，仅作布局思路的留档；其中细节（工具栏按钮、远程画面内容）与现在的实现已有出入，<strong>以最上方内嵌的可点击原型为准</strong>。</div>
+
+  <h2>早期静态草图一：主窗口 · 连接管理中心（已被可点击原型取代）</h2>
+  <p>打开应用即进入连接管理中心：顶部集成<strong>快速直连地址栏</strong>与全局搜索；左侧为<strong>彩色分组树 + 环境标签</strong>；右侧为带<strong>桌面缩略图与实时延迟</strong>的连接卡片网格。</p>
+
+  <div class="proto-wrap">
+    <div class="proto-titlebar">
+      <div class="mac-dots"><i class="d-r"></i><i class="d-y"></i><i class="d-g"></i></div>
+      <div class="proto-brand"><span class="proto-brand-badge">OV</span>OpenVNCForMe</div>
+      <div class="proto-quick">
+        <span>输入 IP:端口 快速直连，例如 192.168.10.24:5900</span>
+        <div class="proto-quick-btn">闪电连接</div>
+      </div>
+      <div class="proto-top-actions">
+        <div class="proto-icon-btn">局域网扫描</div>
+        <div class="proto-icon-btn">设置</div>
+      </div>
+    </div>
+
+    <div class="proto-body">
+      <div class="proto-sidebar">
+        <div>
+          <div class="proto-nav-sec">视图</div>
+          <div class="proto-nav-item active"><span>全部主机</span><span class="proto-pill p-sky">12</span></div>
+          <div class="proto-nav-item"><span>常用收藏</span><span class="proto-pill p-amber">4</span></div>
+          <div class="proto-nav-item"><span>最近连接</span><span class="proto-pill p-emerald">6</span></div>
+        </div>
+        <div>
+          <div class="proto-nav-sec">分组目录</div>
+          <div class="proto-nav-item"><span>华东生产集群</span><span class="proto-pill p-rose">3</span></div>
+          <div class="proto-nav-item"><span>研发测试环境</span><span class="proto-pill p-emerald">5</span></div>
+          <div class="proto-nav-item"><span>家庭 NAS 与树莓派</span><span class="proto-pill p-amber">4</span></div>
+        </div>
+        <div>
+          <div class="proto-nav-sec">协议与标签</div>
+          <div class="proto-nav-item"><span>SSH 跳板隧道</span><span class="proto-pill p-violet">4</span></div>
+          <div class="proto-nav-item"><span>macOS 屏幕共享</span><span class="proto-pill p-sky">2</span></div>
+        </div>
+      </div>
+
+      <div class="proto-main">
+        <div class="proto-toolbar">
+          <div class="proto-toolbar-left">
+            <h4>全部主机</h4>
+            <div class="proto-filter-chips">
+              <span class="chip on">全部</span>
+              <span class="chip">仅在线 (10)</span>
+              <span class="chip">生产环境</span>
+              <span class="chip">SSH 隧道</span>
+            </div>
+          </div>
+          <div class="btn-primary">+ 新建连接</div>
+        </div>
+
+        <div class="host-grid">
+          <div class="host-card">
+            <div class="host-thumb thumb-win">
+              <div class="thumb-top">
+                <span class="env-badge env-prod">生产环境</span>
+                <span class="rtt-badge"><i class="dot dot-on"></i>12 ms</span>
+              </div>
+              <div class="thumb-mini-win"><span>Windows Server 2022</span><span>1920×1080</span></div>
+            </div>
+            <div class="host-meta">
+              <div class="host-name">华东核心业务主机-01</div>
+              <div class="host-addr">10.20.8.15:5900 · SSH 跳板</div>
+              <div class="host-foot">
+                <div class="host-tags"><span class="mini-tag">Tight</span><span class="mini-tag">TLS</span></div>
+                <span class="conn-btn">连接</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="host-card">
+            <div class="host-thumb thumb-mac">
+              <div class="thumb-top">
+                <span class="env-badge env-mac">macOS 编译机</span>
+                <span class="rtt-badge"><i class="dot dot-on"></i>4 ms</span>
+              </div>
+              <div class="thumb-mini-win"><span>Mac Studio M2 Ultra</span><span>2560×1440</span></div>
+            </div>
+            <div class="host-meta">
+              <div class="host-name">iOS / macOS 打包构建机</div>
+              <div class="host-addr">192.168.1.88:5900 · ARD</div>
+              <div class="host-foot">
+                <div class="host-tags"><span class="mini-tag">Retina</span><span class="mini-tag">SFTP</span></div>
+                <span class="conn-btn">连接</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="host-card">
+            <div class="host-thumb thumb-lin">
+              <div class="thumb-top">
+                <span class="env-badge env-dev">研发测试</span>
+                <span class="rtt-badge"><i class="dot dot-on"></i>18 ms</span>
+              </div>
+              <div class="thumb-mini-win"><span>Ubuntu 24.04 Desktop</span><span>1920×1080</span></div>
+            </div>
+            <div class="host-meta">
+              <div class="host-name">AI 训练与可视化节点</div>
+              <div class="host-addr">172.16.4.201:5901 · ZRLE</div>
+              <div class="host-foot">
+                <div class="host-tags"><span class="mini-tag">TigerVNC</span></div>
+                <span class="conn-btn">连接</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="host-card">
+            <div class="host-thumb thumb-pi">
+              <div class="thumb-top">
+                <span class="env-badge env-nas">家庭设备</span>
+                <span class="rtt-badge off"><i class="dot dot-off"></i>离线</span>
+              </div>
+              <div class="thumb-mini-win"><span>Raspberry Pi 5</span><span>支持 WoL 唤醒</span></div>
+            </div>
+            <div class="host-meta">
+              <div class="host-name">客厅树莓派控制端</div>
+              <div class="host-addr">192.168.1.120:5900 · mDNS</div>
+              <div class="host-foot">
+                <div class="host-tags"><span class="mini-tag">WoL</span></div>
+                <span class="conn-btn" style="background:#fef3c7;color:#b45309;">唤醒</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <h2>早期静态草图二：多标签远程桌面会话与悬浮控制条（已被可点击原型取代）</h2>
+  <p>进入远程桌面后，顶部保留轻量多标签栏，画面上方采用<strong>自动收起的浅色毛玻璃悬浮控制条</strong>，集中高频操作（画质、缩放、多屏、组合键、文件传输、截图录屏、只读锁定），底部状态胶囊展示实时帧率与隧道加密状态。</p>
+
+  <div class="proto-wrap">
+    <div class="proto-tabs">
+      <div class="ptab"><span>连接中心</span></div>
+      <div class="ptab active"><i class="dot dot-on"></i><span>华东核心业务主机-01</span></div>
+      <div class="ptab"><i class="dot dot-on"></i><span>Mac Studio 打包机</span></div>
+      <div class="ptab"><span>+ 分屏墙 (2×2)</span></div>
+    </div>
+
+    <div class="session-stage">
+      <div class="float-bar">
+        <span class="fb-item sky">画质：智能高清</span>
+        <span class="fb-item">缩放：自适应</span>
+        <span class="fb-item">屏幕 1 / 2</span>
+        <span class="fb-item violet">组合键 ▾</span>
+        <span class="fb-item emerald">文件传输</span>
+        <span class="fb-item">截图 / 录屏</span>
+        <span class="fb-item">只读</span>
+        <span class="fb-item rose">断开</span>
+      </div>
+
+      <div class="remote-desktop-mock">
+        <div class="rd-bar">
+          <span>远程桌面渲染画布（Canvas / WebGL · 1920×1080）</span>
+          <span>剪贴板双向同步已开启</span>
+        </div>
+        <div class="rd-content">
+          <div class="rd-panel">
+            <b>远程系统桌面区域</b>
+            <p>支持原生高帧率局部脏矩形更新、Retina 清晰缩放、中文剪贴板无缝粘贴与自定义键位映射（macOS Cmd ↔ Win Ctrl）。</p>
+          </div>
+          <div class="rd-panel" style="background:#f0f9ff;border-color:#bae6fd;">
+            <b>侧滑抽屉（按需展开）</b>
+            <p>点击「文件传输」或「组合键」时从右侧平滑滑出，不遮挡主操作区，支持拖拽本地文件直接上传到远程主机。</p>
+          </div>
+        </div>
+      </div>
+
+      <div class="session-hud">
+        <span class="hud-pill">SSH 隧道已加密 · Tight 编码 · 58 FPS</span>
+        <span class="hud-pill">延迟 12 ms · 下行 420 KB/s · 键位：Mac→Win</span>
+      </div>
+    </div>
+  </div>
+
+  <h2>关键交互细节设计</h2>
+  <ul>
+    <li><strong>新建/编辑连接抽屉</strong>：采用右侧滑出抽屉（分「基础连接」「认证与 SSH 隧道」「显示与画质」「键位与高级」4 个 Tab），无需跳转页面，支持底部「测试连通性」即时反馈。</li>
+    <li><strong>生产环境防误触保护</strong>：标记为「生产环境（珊瑚红）」的主机，进入会话时顶部标签栏显示细红提示条，并可配置「默认以只读观察模式进入，需二次点击解锁控制」。</li>
+    <li><strong>全屏沉浸模式</strong>：全屏时标签栏与悬浮条自动隐藏，鼠标移至屏幕顶部居中停留 200ms 优雅滑出，支持图钉固定。</li>
+  </ul>
+
+</main>
+<script src="doc-helper.js"></script>
+</body>
+</html>

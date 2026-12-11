@@ -1,0 +1,90 @@
+# OpenVNCForMe 打包配置（electron-builder 26）
+# 运行方式：在 code/ 下 `electron-builder --config electron/builder/electron-builder.yml`
+# 相对路径基准说明（已核对 app-builder-lib 源码）：
+#   - directories.output / files / extraResources.from 均相对 projectDir（即本文件上两级目录 code/）
+#   - buildResources 相对 projectDir；图标与 entitlements.mac.plist 放在 buildResources 下被自动发现
+
+appId: com.acespilker.openvncforme
+productName: OpenVNCForMe
+copyright: Copyright © 2026 AceSpilker
+
+directories:
+  buildResources: electron/builder
+  # 产物输出到仓库根的 dist/release（CI 直接上传该目录）
+  output: ../dist/release
+
+asar: true
+
+files:
+  - dist-electron/**/*
+  - dist/renderer/**/*
+  # 托盘图标需要运行时读取（asar 内可读）。应用图标本身（icon.icns / icon.ico）只用在打包时，不进 asar
+  - electron/builder/tray-template.png
+  - electron/builder/tray-template@2x.png
+  - electron/builder/tray-color.png
+  - electron/builder/tray-color@2x.png
+  - "!**/.DS_Store"
+
+# Python 侧车引擎原样放入资源目录，目录名保持 engine-arm64 / engine-x64，
+# 主进程按 process.arch 选择：${resourcesPath}/engine-<arch>/openvnc-engine/openvnc-engine
+#
+# 注意 from 不是通配符：写成 dist/engine-* 会被当成字面路径，找不到时 electron-builder 只打一条
+# 警告然后跳过，打出来的应用里就没有引擎、连不上任何主机。所以这里从 dist 目录取，用 filter 只挑引擎目录。
+#
+# filter 里的 ${arch} 由 electron-builder 按正在打的架构展开（x64 → engine-x64，arm64 → engine-arm64），
+# 所以一次打两个架构时，每个包只带自己的引擎。不能写 engine-*：那样每个包都会把两个引擎全带上，
+# 安装包白白大出一份（CI 汇总了两个架构的引擎后一起打，实测如此）。
+# 哪个架构的引擎构建出来了就打哪个；scripts/dist.mjs 打包后逐个架构核对：引擎在、内容一致、没多带别的架构。
+extraResources:
+  - from: dist
+    to: .
+    filter:
+      - "engine-${arch}/**/*"
+
+publish:
+  provider: github
+  owner: AceSpilker
+  repo: OpenVNCForMe
+
+# 应用图标都在 electron/builder 下，由 scripts/make-icons.py 生成（改了设计重跑一次即可）：
+#   icon.icns（macOS，16 → 1024 共 10 档）、icon.ico（Windows，16 → 256 共 7 档）、icon.png（1024 母版）。
+# 别手改这些文件：它们是从同一份设计稿渲染出来的，各档小尺寸有单独的简化画法。
+mac:
+  category: public.app-category.utilities
+  icon: icon.icns
+  # 文件名带上架构和系统：Intel 版是 …-x64-mac.dmg，Apple 芯片版是 …-arm64-mac.dmg。
+  # 不写的话 x64 版没有架构后缀（electron-builder 把 x64 当默认架构省略不写），和 arm64 版摆在一起时分不清
+  artifactName: ${productName}-${version}-${arch}-${os}.${ext}
+  hardenedRuntime: true
+  gatekeeperAssess: false
+  # electron-builder 内置公证：凭据为空时自动跳过（warn），提供以下环境变量即启用
+  #   APPLE_ID / APPLE_APP_SPECIFIC_PASSWORD / APPLE_TEAM_ID
+  notarize: true
+  # 这里不写架构：Python 引擎只能在同架构的机器上构建，写死两个架构会打出一个没有引擎的包，
+  # 而且配置里的架构会盖过命令行参数。打哪些架构由 scripts/dist.mjs 按「有引擎的架构」用 --arm64 / --x64 指定。
+  target:
+    - dmg
+    - zip
+
+win:
+  icon: icon.ico
+  # 架构同样由 scripts/dist.mjs 指定（见上面的说明）
+  target:
+    - nsis
+    - portable
+
+nsis:
+  # 文件名带架构：x64 和 arm64 各出一个安装包。不写 ${arch} 的话，两个架构一起打时 electron-builder
+  # 会合成一个安装包，里面两套都有，普通 x64 电脑也得把 arm64 那一套一起下载（实测约大一倍）
+  artifactName: ${productName}-Setup-${version}-${arch}.${ext}
+  oneClick: false
+  perMachine: false
+  allowElevation: true
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: OpenVNCForMe
+
+# 便携版：单个 exe，双击即用，不安装、不写注册表、不建快捷方式。文件名同样带架构
+portable:
+  artifactName: ${productName}-${version}-${arch}.${ext}

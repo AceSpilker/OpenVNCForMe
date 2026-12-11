@@ -1,0 +1,607 @@
+"""会话管理：建立 VNC 连接，把帧缓冲更新推给渲染进程的 WebSocket，转发键鼠与剪贴板。
+
+节流方式：每发送完一帧才向远程主机请求下一次更新，并且同一时刻最多只有一个未完成的请求，
+所以远程主机的发送节奏跟着渲染进度走，不会把帧堆在内存里。
+"""
+from __future__ import annotations
+
+import asyncio
+import inspect
+import json
+import struct
+import time
+import uuid
+import zlib
+from collections import Counter, deque
+import logging
+from dataclasses import dataclass, field
+from datetime import datetime
+from typing import Any
+
+from app.errors import ApiError, error_from_rfb
+from app.rfb.auth import AuthOptions
+from app.rfb.client import QUALITY_LEVELS, Bell, Clipboard, DesktopName, FormatChanged, ResizeResult, RfbClient, Update
+from app.rfb.errors import ConnectionClosed, ProtocolError
+from app.rfb.transport import SshChannelTransport, open_tcp
+from app.storage.repo import Repositories, normalize_connection, now_str
+from .ssh import connect_ssh, open_forward, parse_hops
+
+FRAME_MAGIC = b"OVF1"
+FRAME_HEADER = struct.Struct("<4sHHHH")  # 魔数、帧号、矩形数、帧缓冲宽、高
+FRAME_RECT = struct.Struct("<HHHH")
+CONNECT_TIMEOUT = 10.0
+STATS_INTERVAL = 1.0
+GRACE_SECONDS = 30.0  # 最后一个观看者离开后会话保留多久（页面刷新、重连时可以接回）
+ADAPTIVE_ACTIVE_WINDOW = 1.0  # 距上一帧在这个秒数内，才算「画面在连续变化」
+LATENCY_WINDOW = 3.0  # 延迟取最近这么多个秒里帧响应时间的最小值
+MERGE_AREA_RATIO = 0.5  # 变化面积超过画面的一半时，直接发整帧更省事
+
+# 渲染进程 → 后端 的二进制消息类型
+OP_KEY = 0x01
+OP_POINTER = 0x02
+OP_ACK = 0x03
+OP_CLIPBOARD = 0x05
+
+SECURITY_NAMES = {1: "无认证", 2: "VNC 密码", 16: "Tight", 19: "VeNCrypt", 30: "ARD"}
+
+log = logging.getLogger("openvnc.session")
+
+
+@dataclass
+class Session:
+    id: str
+    name: str
+    connection_id: int | None
+    client: RfbClient
+    quality: str
+    fps_cap: int
+    clip_mode: str
+    clip_encode: str
+    adaptive: bool
+    started_at: float = field(default_factory=time.time)
+    closers: list = field(default_factory=list)  # 关闭会话时要顺带关闭的资源（SSH 连接等）
+    listeners: set = field(default_factory=set)
+    send_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+    stream_task: asyncio.Task | None = None
+    stats_task: asyncio.Task | None = None
+    close_timer: asyncio.TimerHandle | None = None
+    closing: bool = False
+    # 流控与统计
+    frame_id: int = 0
+    outstanding: int = 0  # 已向远程主机请求、尚未收到的更新数
+    pending_full: bool = False  # 下一次请求要全量更新（切换画质、分辨率变化之后）
+    request_sent_at: float = 0.0
+    last_frame_at: float = 0.0
+    pending_ack: dict[int, float] = field(default_factory=dict)
+    render_latency_ms: float = 0.0
+    # (时刻, 毫秒)：画面连续变化时「请求更新 → 收到画面」的耗时，用来估计到远程主机的往返延迟
+    latencies: deque = field(default_factory=lambda: deque(maxlen=240))
+    frames_sent: int = 0
+    bytes_sent: int = 0
+    encodings: Counter = field(default_factory=Counter)
+    # 自适应画质
+    adaptive_low: bool = False
+    slow_streak: int = 0
+    fast_streak: int = 0
+
+    def info(self) -> dict[str, Any]:
+        return {
+            "sessionId": self.id,
+            "connectionId": self.connection_id,
+            "name": self.name,
+            "width": self.client.width,
+            "height": self.client.height,
+            "quality": self.quality,
+            "startedAt": datetime.fromtimestamp(self.started_at).strftime("%Y-%m-%d %H:%M:%S"),
+        }
+
+
+class SessionManager:
+    def __init__(self, repos: Repositories) -> None:
+        self.repos = repos
+        self.sessions: dict[str, Session] = {}
+
+    # ---------------- 建立 / 查询 / 关闭 ----------------
+
+    async def open(self, request: dict) -> dict:
+        connection, connection_id = self._resolve_target(request)
+        settings = await asyncio.to_thread(self.repos.get_settings)
+        quality = request.get("quality") or settings.get("defaultQuality") or "auto"
+        if quality not in QUALITY_LEVELS:
+            quality = "auto"
+        fps_cap = _clamp_int(request.get("fpsCap"), settings.get("fpsCap"), 30, 1, 60)
+
+        host, port = connection["host"], connection["port"]
+        auth = AuthOptions(
+            mode=connection["auth"],
+            password=request.get("password"),
+            username=request.get("username") or connection.get("username") or "",
+            cert_policy="strict" if settings.get("certPolicy") == "strict" else "warn",
+            trusted_fingerprint=connection.get("trustedFingerprint") or "",
+            allow_trust=bool(request.get("trustFingerprint")),
+            server_hostname=host,
+        )
+
+        tunnel = None
+        try:
+            if connection.get("sshTunnel"):
+                hops = parse_hops(
+                    connection.get("sshHost") or "", connection.get("sshUser") or "", int(connection.get("sshPort") or 22)
+                )
+                timeout = _clamp_int(settings.get("sshTimeout"), 10, 10, 3, 120)
+                tunnel = await connect_ssh(
+                    hops,
+                    password=request.get("sshPassword"),
+                    key_path=connection.get("sshKeyPath") or "",
+                    passphrase=request.get("sshKeyPassphrase"),
+                    timeout=timeout,
+                    known_hosts=self.repos.db.path.parent / "known_hosts",
+                )
+                reader, writer = await open_forward(tunnel, host, port, timeout)
+                transport = SshChannelTransport(reader, writer, tunnel)
+            else:
+                transport = await open_tcp(host, port, CONNECT_TIMEOUT)
+            client = RfbClient(transport, auth=auth, encoding=connection.get("encoding") or "auto", quality=quality)
+            await client.connect()
+        except ValueError as exc:  # 跳板机地址格式等
+            raise ApiError(422, "validation", str(exc)) from exc
+        except BaseException as exc:
+            if tunnel is not None:
+                tunnel.close()
+            api_error = error_from_rfb(exc)
+            if api_error is None:
+                raise
+            raise api_error from exc
+
+        session = Session(
+            id=uuid.uuid4().hex,
+            name=connection["name"],
+            connection_id=connection_id,
+            client=client,
+            quality=quality,
+            fps_cap=fps_cap,
+            clip_mode=settings.get("clipMode") or "both",
+            clip_encode=settings.get("clipEncode") or "auto",
+            adaptive=bool(settings.get("adaptive")),
+        )
+        if tunnel is not None:
+            session.closers.append(tunnel.close)
+        self.sessions[session.id] = session
+
+        target = f"{host}:{port}"
+        security = SECURITY_NAMES.get(client.security_type, str(client.security_type))
+        if client.subtype:
+            security = f"{security}（子类型 {client.subtype}，{'TLS' if client.encrypted else '未加密'}）"
+        if client.fingerprint_to_trust and connection_id is not None:
+            await asyncio.to_thread(self.repos.set_trusted_fingerprint, connection_id, client.fingerprint_to_trust)
+            await asyncio.to_thread(
+                self.repos.add_audit, "security", connection["name"], f"用户确认信任服务端证书 {client.fingerprint_to_trust}"
+            )
+        if connection_id is not None:
+            await asyncio.to_thread(self.repos.touch_connection, connection_id)
+        await asyncio.to_thread(
+            self.repos.add_audit,
+            "connect",
+            connection["name"],
+            f"{target} · {security} · {client.width}×{client.height}{' · 经 SSH 跳板' if tunnel is not None else ''}",
+        )
+        return {
+            "sessionId": session.id,
+            "connectionId": connection_id,
+            "width": client.width,
+            "height": client.height,
+            "desktopName": client.desktop_name,
+        }
+
+    def _resolve_target(self, request: dict) -> tuple[dict, int | None]:
+        if not isinstance(request, dict):
+            raise ApiError(422, "validation", "请求体必须是对象")
+        connection_id = request.get("connectionId")
+        if connection_id is not None:
+            connection = self.repos.get_connection(int(connection_id))
+            if connection is None:
+                raise ApiError(404, "not_found", "连接不存在或已被删除")
+            return connection, connection["id"]
+        adhoc = request.get("adhoc")
+        if isinstance(adhoc, dict):
+            try:
+                values = normalize_connection(adhoc)
+            except ValueError as exc:
+                raise ApiError(422, "validation", str(exc)) from exc
+            return {"id": None, "lastConnected": None, "createdAt": now_str(), "updatedAt": now_str(), **values}, None
+        raise ApiError(422, "validation", "必须指定 connectionId 或 adhoc")
+
+    def list(self) -> list[dict[str, Any]]:
+        return [session.info() for session in self.sessions.values() if not session.closing]
+
+    def get(self, session_id: str) -> Session:
+        session = self.sessions.get(session_id)
+        if session is None or session.closing:
+            raise ApiError(404, "not_found", "会话不存在或已结束")
+        return session
+
+    async def close(self, session_id: str, reason: str = "用户断开") -> None:
+        session = self.sessions.pop(session_id, None)
+        if session is None:
+            return
+        session.closing = True
+        if session.close_timer is not None:
+            session.close_timer.cancel()
+        current = asyncio.current_task()
+        tasks = [t for t in (session.stream_task, session.stats_task) if t is not None and t is not current and not t.done()]
+        for task in tasks:
+            task.cancel()
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
+        try:
+            await session.client.close()
+        finally:
+            for closer in session.closers:
+                try:
+                    result = closer()
+                    if inspect.isawaitable(result):
+                        await result
+                except Exception:  # noqa: BLE001 - 关闭阶段的异常无需上报
+                    pass
+        await self._send_text(session, {"type": "closed", "reason": reason})
+        session.listeners.clear()
+        seconds = int(time.time() - session.started_at)
+        await asyncio.to_thread(
+            self.repos.add_audit,
+            "disconnect",
+            session.name,
+            f"{reason} · 时长 {seconds // 60} 分 {seconds % 60} 秒",
+        )
+
+    async def shutdown(self) -> None:
+        for session_id in list(self.sessions):
+            try:
+                await self.close(session_id, "程序退出")
+            except Exception:  # noqa: BLE001 - 退出时尽量都关掉
+                pass
+
+    # ---------------- WebSocket ----------------
+
+    async def attach(self, websocket, session_id: str) -> None:  # noqa: ANN001
+        session = self.get(session_id)
+        client = session.client
+        await websocket.accept()
+        session.listeners.add(websocket)
+        self._ensure_running(session)
+        await self._send_text(
+            session,
+            {
+                "type": "ready",
+                "width": client.width,
+                "height": client.height,
+                "desktopName": client.desktop_name,
+                "encodings": list(client.advertised_encodings),
+            },
+            only=websocket,
+        )
+        if client.update_pending:
+            # connect() 发出的全量请求还在路上：等它的答复，不再追加（有的服务端会把两个请求合并成一次更新）
+            session.outstanding = 1
+        else:
+            await self._request_update(session, incremental=False)
+        try:
+            while True:
+                message = await websocket.receive()
+                if message["type"] == "websocket.disconnect":
+                    break
+                data = message.get("bytes") if message.get("bytes") is not None else message.get("text")
+                if data is not None:
+                    await self._on_client_message(session, data)
+        except Exception:  # noqa: BLE001 - 观看者断开的异常类型因后端而异
+            log.debug("会话 %s 的观看者断开", session.id, exc_info=True)
+        finally:
+            session.listeners.discard(websocket)
+            if not session.listeners and self.sessions.get(session.id) is session:
+                loop = asyncio.get_running_loop()
+                session.close_timer = loop.call_later(
+                    GRACE_SECONDS, lambda sid=session.id: asyncio.ensure_future(self.close(sid, "观看者已离开"))
+                )
+
+    def _ensure_running(self, session: Session) -> None:
+        if session.close_timer is not None:
+            session.close_timer.cancel()
+            session.close_timer = None
+        if session.stream_task is None or session.stream_task.done():
+            session.stream_task = asyncio.create_task(self._stream_loop(session))
+        if session.stats_task is None or session.stats_task.done():
+            session.stats_task = asyncio.create_task(self._stats_loop(session))
+
+    async def _on_client_message(self, session: Session, message) -> None:  # noqa: ANN001
+        client = session.client
+        if isinstance(message, (bytes, bytearray)):
+            if len(message) < 2:
+                return
+            op = message[0]
+            try:
+                if op == OP_KEY and len(message) >= 6:
+                    keysym = struct.unpack_from("<I", message, 2)[0]
+                    await client.key_event(keysym, message[1] != 0)
+                elif op == OP_POINTER and len(message) >= 6:  # 类型、掩码、x、y
+                    mask, x, y = struct.unpack_from("<BHH", message, 1)
+                    await client.pointer_event(mask, x, y)
+                elif op == OP_ACK and len(message) >= 3:
+                    self._on_frame_ack(session, struct.unpack_from("<H", message, 1)[0])
+                elif op == OP_CLIPBOARD and len(message) >= 5:
+                    length = struct.unpack_from("<I", message, 1)[0]
+                    text = bytes(message[5 : 5 + length]).decode("utf-8", "replace")
+                    if session.clip_mode in ("both", "send") and text:
+                        await client.send_clipboard(encode_clipboard(text, session.clip_encode))
+            except (ConnectionClosed, ProtocolError):
+                pass  # 远程连接已断，流循环会结束会话
+            return
+        if not isinstance(message, str):
+            return
+        try:
+            data = json.loads(message)
+        except ValueError:
+            return
+        if not isinstance(data, dict):
+            return
+        kind = data.get("type")
+        if kind == "ping":
+            await self._send_text(session, {"type": "pong", "t": data.get("t")})
+        elif kind == "quality":
+            level = data.get("level")
+            if level in QUALITY_LEVELS:
+                session.quality = level
+                session.adaptive_low = False
+                session.slow_streak = session.fast_streak = 0
+                # 客户端会在两条消息之间应用新格式，然后发来 FormatChanged 事件
+                client.request_format(quality=level)
+        elif kind == "fps":
+            session.fps_cap = _clamp_int(data.get("value"), session.fps_cap, session.fps_cap, 1, 60)
+        elif kind == "resize":
+            width, height = data.get("width"), data.get("height")
+            if not all(isinstance(v, int) and not isinstance(v, bool) for v in (width, height)):
+                await self._send_text(session, {"type": "error", "message": "分辨率必须是整数"})
+                return
+            try:
+                await client.resize_desktop(width, height)
+            except ProtocolError as exc:
+                await self._send_text(session, {"type": "error", "message": str(exc)})
+
+    # ---------------- 流循环 ----------------
+
+    async def _stream_loop(self, session: Session) -> None:
+        client = session.client
+        try:
+            await client.run(lambda event: self._on_event(session, event))
+            reason = "远程主机关闭了连接"
+        except asyncio.CancelledError:
+            return
+        except ConnectionClosed:
+            reason = "连接已断开：远程主机关闭了连接或网络中断"
+        except ProtocolError as exc:
+            reason = f"协议错误：{exc}"
+            await asyncio.to_thread(self.repos.add_audit, "error", session.name, reason)
+        except (OSError, TimeoutError) as exc:
+            reason = f"网络错误：{exc}"
+        except Exception as exc:  # noqa: BLE001 - 任何内部异常都要让用户看到原因
+            reason = f"内部错误：{type(exc).__name__}: {exc}"
+            log.exception("会话 %s（%s）内部错误", session.id, session.name)
+            await asyncio.to_thread(self.repos.add_audit, "error", session.name, reason)
+        await self.close(session.id, reason)
+
+    async def _on_event(self, session: Session, event) -> None:  # noqa: ANN001
+        client = session.client
+        if isinstance(event, Update):
+            session.outstanding = max(session.outstanding - 1, 0)
+            now = time.monotonic()
+            if now - session.last_frame_at <= ADAPTIVE_ACTIVE_WINDOW:
+                # 画面在连续变化：这一帧等了多久才反映链路快慢。
+                # 空闲之后的第一帧等的是「桌面有变化」，等得再久也不算慢。
+                session.latencies.append((now, (now - session.request_sent_at) * 1000))
+            if not session.listeners:
+                return  # 没有观看者时不再请求更新，等有人接回来再要最新画面
+            if event.resized:
+                await self._send_text(session, {"type": "frameinfo", "width": client.width, "height": client.height})
+            if event.rects:
+                await self._send_frame(session, event)
+            await self._after_frame(session, event)
+        elif isinstance(event, FormatChanged):
+            session.pending_full = True
+            await self._request_update(session, incremental=False)
+        elif isinstance(event, Bell):
+            await self._send_text(session, {"type": "bell"})
+        elif isinstance(event, Clipboard):
+            if session.clip_mode in ("both", "recv") and event.data:
+                await self._send_text(session, {"type": "clipboard", "text": decode_clipboard(event.data, session.clip_encode)})
+        elif isinstance(event, ResizeResult):
+            if event.status == 0:
+                await self._send_text(session, {"type": "resized", "width": event.width, "height": event.height, "status": 0})
+            else:
+                await self._send_text(
+                    session, {"type": "error", "message": f"远程主机拒绝了分辨率调整（状态码 {event.status}）"}
+                )
+        elif isinstance(event, DesktopName):
+            pass
+
+    async def _after_frame(self, session: Session, update: Update) -> None:
+        """一帧发完之后：按帧率上限节流，必要时切换画质，然后请求下一次更新。"""
+        interval = 1.0 / session.fps_cap
+        wait = interval - (time.monotonic() - session.last_frame_at)
+        if wait > 0:
+            await asyncio.sleep(wait)
+        now = time.monotonic()
+        self._adapt(session, now)
+        session.last_frame_at = now
+
+        incremental = not (update.resized or session.pending_full)
+        session.pending_full = False
+        await self._request_update(session, incremental)
+
+    def _adapt(self, session: Session, now: float) -> None:
+        """自适应画质：画面连续变化（拖窗口、播视频）而远程主机持续跟不上时降到「极速省流」，持续很快时再升回来。
+
+        只看画面正在连续变化时的帧：空闲之后隔了很久才来的那一帧，等得久是因为桌面没变化，
+        不代表网络慢，不参与判断。
+        """
+        if not session.adaptive or session.quality != "auto" or session.outstanding:
+            return
+        if now - session.last_frame_at > ADAPTIVE_ACTIVE_WINDOW:
+            session.slow_streak = 0
+            return
+        latency = now - session.request_sent_at
+        if latency > 0.3:
+            session.slow_streak += 1
+            session.fast_streak = 0
+        elif latency < 0.08:
+            session.fast_streak += 1
+            session.slow_streak = 0
+        if session.slow_streak >= 5 and not session.adaptive_low:
+            session.adaptive_low = True
+            session.client.request_format(quality="low")
+        elif session.fast_streak >= 120 and session.adaptive_low:
+            session.adaptive_low = False
+            session.client.request_format(quality="auto")
+
+    async def _request_update(self, session: Session, incremental: bool) -> None:
+        if session.closing or not session.listeners:
+            return
+        if session.outstanding:
+            # 已经有更新在路上：只记下是否需要全量
+            session.pending_full = session.pending_full or not incremental
+            return
+        session.outstanding = 1
+        session.request_sent_at = time.monotonic()
+        try:
+            await session.client.request_update(incremental=not session.pending_full)
+        except (ConnectionClosed, ProtocolError):
+            pass
+        session.pending_full = False
+
+    async def _send_frame(self, session: Session, update: Update) -> None:
+        fb = session.client.fb
+        if fb is None:
+            return
+        height, width = fb.shape[:2]
+        rects = merge_rects(update.rects, width, height)
+        for name, count in update.encodings.items():
+            session.encodings[name] += count
+
+        session.frame_id = (session.frame_id % 0xFFFF) + 1
+        parts = [FRAME_HEADER.pack(FRAME_MAGIC, session.frame_id, len(rects), width, height)]
+        for x, y, w, h in rects:
+            parts.append(FRAME_RECT.pack(x, y, w, h))
+        for x, y, w, h in rects:
+            parts.append(fb[y : y + h, x : x + w].tobytes())
+        payload = zlib.compress(b"".join(parts), 1)
+        sent_at = time.monotonic()
+        session.pending_ack[session.frame_id] = sent_at
+        if len(session.pending_ack) > 256:  # 渲染进程一直不回执时别让字典无限增长
+            cutoff = sent_at - 10
+            session.pending_ack = {k: v for k, v in session.pending_ack.items() if v >= cutoff}
+        session.frames_sent += 1
+        session.bytes_sent += len(payload)
+        await self._send_bytes(session, payload)
+
+    def _on_frame_ack(self, session: Session, frame_id: int) -> None:
+        sent_at = session.pending_ack.pop(frame_id, None)
+        if sent_at is None:
+            return
+        latency = (time.monotonic() - sent_at) * 1000
+        session.render_latency_ms = latency if session.render_latency_ms == 0 else session.render_latency_ms * 0.8 + latency * 0.2
+
+    async def _stats_loop(self, session: Session) -> None:
+        last = time.monotonic()
+        while True:
+            await asyncio.sleep(STATS_INTERVAL)
+            now = time.monotonic()
+            elapsed, last = now - last, now
+            if not session.listeners:
+                session.frames_sent = session.bytes_sent = 0
+                session.encodings.clear()
+                continue
+            fps = session.frames_sent / elapsed if elapsed > 0 else 0
+            kbps = session.bytes_sent * 8 / elapsed / 1000 if elapsed > 0 else 0
+            # 延迟取最近几秒里的最小值：帧有大有小，大帧的耗时里混着传输时间，
+            # 最小的那次最接近纯粹的往返；服务端按固定节奏出帧时也不会把节奏间隔算成延迟
+            while session.latencies and now - session.latencies[0][0] > LATENCY_WINDOW:
+                session.latencies.popleft()
+            frame_ms = min((ms for _, ms in session.latencies), default=0.0)
+            encoding = session.encodings.most_common(1)[0][0] if session.encodings else ""
+            session.frames_sent = session.bytes_sent = 0
+            session.encodings.clear()
+            try:
+                await self._send_text(
+                    session,
+                    {
+                        "type": "stats",
+                        "fps": round(fps, 1),
+                        "rttMs": round(session.render_latency_ms, 1),
+                        "frameMs": round(frame_ms),
+                        "kbps": round(kbps, 1),
+                        "encoding": encoding,
+                    },
+                )
+            except Exception:  # noqa: BLE001 - 统计发不出去不影响会话
+                pass
+
+    # ---------------- 发送 ----------------
+
+    async def _send_text(self, session: Session, data: dict, *, only=None) -> None:  # noqa: ANN001
+        await self._send(session, json.dumps(data, ensure_ascii=False), text=True, only=only)
+
+    async def _send_bytes(self, session: Session, data: bytes) -> None:
+        await self._send(session, data, text=False)
+
+    async def _send(self, session: Session, data, *, text: bool, only=None) -> None:  # noqa: ANN001
+        targets = [only] if only is not None else list(session.listeners)
+        payload = json.dumps(data, ensure_ascii=False) if text and not isinstance(data, str) else data
+        async with session.send_lock:
+            for ws in targets:
+                try:
+                    if text:
+                        await ws.send_text(payload)
+                    else:
+                        await ws.send_bytes(payload)
+                except Exception:  # noqa: BLE001 - 观看者已断开
+                    session.listeners.discard(ws)
+
+
+def merge_rects(rects: list[tuple[int, int, int, int]], width: int, height: int) -> list[tuple[int, int, int, int]]:
+    """变化面积过半或矩形太碎时合并成整帧。"""
+    area = sum(max(0, w) * max(0, h) for _, _, w, h in rects)
+    if len(rects) > 16 or area * 2 >= width * height:
+        return [(0, 0, width, height)]
+    return [(x, y, w, h) for x, y, w, h in rects if w > 0 and h > 0]
+
+
+def _clamp_int(value: Any, default: int, fallback: int, low: int, high: int) -> int:
+    base = default if isinstance(default, int) and not isinstance(default, bool) else fallback
+    result = value if isinstance(value, int) and not isinstance(value, bool) else base
+    return max(low, min(high, result))
+
+
+def encode_clipboard(text: str, mode: str) -> bytes:
+    """ClientCutText 只能传单字节字符：ASCII 原样，其余按设置转成 GBK（中文 Windows 的 ANSI 代码页）或 UTF-8。"""
+    if mode == "utf8":
+        return text.encode("utf-8")
+    try:
+        return text.encode("ascii")
+    except UnicodeEncodeError:
+        return text.encode("gbk", "replace")
+
+
+def decode_clipboard(data: bytes, mode: str) -> str:
+    order = ("gbk", "latin-1") if mode == "gbk" else ("utf-8", "latin-1") if mode == "utf8" else ("utf-8", "gbk", "latin-1")
+    for encoding in order:
+        try:
+            return data.decode(encoding)
+        except UnicodeDecodeError:
+            continue
+    return data.decode("latin-1")
+
+
+__all__ = [
+    "Session",
+    "SessionManager",
+    "decode_clipboard",
+    "encode_clipboard",
+    "merge_rects",
+]

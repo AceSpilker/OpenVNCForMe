@@ -1,0 +1,685 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>交互式完整原型 (31 画面) · OpenVNCForMe</title>
+<link rel="stylesheet" href="vendor/element-plus.css">
+<link rel="stylesheet" href="prototype.css?v=2">
+</head>
+<body>
+<div id="app">
+  <div class="shell">
+    <!-- 顶部原型画面直达导览条（覆盖 27 个画面） -->
+    <div v-if="showTour && !fullscreen" class="tour-bar">
+      <span class="tour-badge">原型导览 · 31 个画面入口</span>
+      <el-dropdown @command="jumpScreen">
+        <el-button size="small" type="primary" round>一、主工作区与会话 (7) ▾</el-button>
+        <template #dropdown>
+          <el-dropdown-menu>
+            <el-dropdown-item command="home-card">1. 连接中心 · 卡片视图</el-dropdown-item>
+            <el-dropdown-item command="home-table">2. 连接中心 · 列表视图</el-dropdown-item>
+            <el-dropdown-item command="session">3. 远程桌面会话（拟真桌面）</el-dropdown-item>
+            <el-dropdown-item command="annotate">4. 远程桌面 · 自由画笔标注</el-dropdown-item>
+            <el-dropdown-item command="fullscreen">5. 全屏沉浸模式</el-dropdown-item>
+            <el-dropdown-item command="wall">6. 分屏监控墙（1×2 / 2×2 / 3×3）</el-dropdown-item>
+            <el-dropdown-item command="tearoff">7. 独立窗口会话（示意说明）</el-dropdown-item>
+          </el-dropdown-menu>
+        </template>
+      </el-dropdown>
+
+      <el-dropdown @command="jumpScreen">
+        <el-button size="small" type="warning" plain round>二、连接状态与安全 (6) ▾</el-button>
+        <template #dropdown>
+          <el-dropdown-menu>
+            <el-dropdown-item command="connecting">8. 正在连接进度动画</el-dropdown-item>
+            <el-dropdown-item command="auth-pwd">9. VNC / ARD 密码认证弹窗</el-dropdown-item>
+            <el-dropdown-item command="tls-cert">10. VeNCrypt TLS 证书指纹信任</el-dropdown-item>
+            <el-dropdown-item command="conn-fail">11. 连接失败与排障引导</el-dropdown-item>
+            <el-dropdown-item command="reconnect">12. 断线自动重连悬浮条</el-dropdown-item>
+            <el-dropdown-item command="lock">13. 主密码锁屏覆盖层</el-dropdown-item>
+          </el-dropdown-menu>
+        </template>
+      </el-dropdown>
+
+      <el-dropdown @command="jumpScreen">
+        <el-button size="small" type="success" plain round>三、连接配置与模板 (5) ▾</el-button>
+        <template #dropdown>
+          <el-dropdown-menu>
+            <el-dropdown-item command="drawer-basic">14. 新建/编辑抽屉 · 基础连接</el-dropdown-item>
+            <el-dropdown-item command="drawer-sec">15. 新建/编辑抽屉 · 认证与 SSH 跳板</el-dropdown-item>
+            <el-dropdown-item command="drawer-disp">16. 新建/编辑抽屉 · 显示与画质</el-dropdown-item>
+            <el-dropdown-item command="drawer-adv">17. 新建/编辑抽屉 · 键位与高级</el-dropdown-item>
+            <el-dropdown-item command="templates">18. 连接模板库</el-dropdown-item>
+          </el-dropdown-menu>
+        </template>
+      </el-dropdown>
+
+      <el-dropdown @command="jumpScreen">
+        <el-button size="small" plain round>四、效率工具与设置 (13) ▾</el-button>
+        <template #dropdown>
+          <el-dropdown-menu>
+            <el-dropdown-item command="sftp">19. SFTP / VNC 双栏文件传输</el-dropdown-item>
+            <el-dropdown-item command="lan">20. 局域网设备扫描（mDNS）</el-dropdown-item>
+            <el-dropdown-item command="ime">21. 中文输入法（IME）辅助框</el-dropdown-item>
+            <el-dropdown-item command="macros">22. 系统组合键（固定 5 组）</el-dropdown-item>
+            <el-dropdown-item command="media">23. 截图与录屏媒体库</el-dropdown-item>
+            <el-dropdown-item command="logs">24. 连接历史与审计日志</el-dropdown-item>
+            <el-dropdown-item command="backup">25. 导入导出（示意：按钮 + 提示）</el-dropdown-item>
+            <el-dropdown-item command="settings">26. 系统设置（支持换肤）</el-dropdown-item>
+            <el-dropdown-item command="tray">27. 系统托盘快捷菜单</el-dropdown-item>
+            <el-dropdown-item command="wol" divided>28. 网络唤醒 (WoL) 配置</el-dropdown-item>
+            <el-dropdown-item command="summary">29. 会话结束小结（静态示意）</el-dropdown-item>
+            <el-dropdown-item command="update">30. 检查跨平台更新</el-dropdown-item>
+            <el-dropdown-item command="perf">31. 性能监测面板（静态示意）</el-dropdown-item>
+          </el-dropdown-menu>
+        </template>
+      </el-dropdown>
+
+      <span class="tour-hide" @click="showTour = false">收起导览 ×</span>
+    </div>
+
+    <!-- 顶部标题栏 -->
+    <header v-if="!fullscreen" class="titlebar">
+      <div class="mac-dots"><span class="dot-r"></span><span class="dot-y"></span><span class="dot-g"></span></div>
+      <div class="brand"><span class="brand-logo">OV</span>OpenVNCForMe</div>
+
+      <div class="quick-connect">
+        <el-input v-model="quickAddr" size="small" placeholder="输入 IP:端口 快速直连，例如 192.168.10.24:5900" @keyup.enter="handleQuickConnect" clearable></el-input>
+        <el-button type="primary" size="small" @click="handleQuickConnect">闪电连接</el-button>
+      </div>
+
+      <div class="top-actions">
+        <el-button size="small" plain @click="openLanScan">局域网扫描</el-button>
+        <el-button size="small" plain @click="openWallTab">分屏墙</el-button>
+        <el-dropdown @command="jumpScreen">
+          <el-button size="small" plain>工具箱 ▾</el-button>
+          <template #dropdown>
+            <el-dropdown-menu>
+              <el-dropdown-item command="templates">连接模板库</el-dropdown-item>
+              <el-dropdown-item command="macros">快捷键与自定义宏</el-dropdown-item>
+              <el-dropdown-item command="media">截图与录屏库</el-dropdown-item>
+              <el-dropdown-item command="logs">连接历史与审计日志</el-dropdown-item>
+              <el-dropdown-item command="backup">导入导出与加密备份</el-dropdown-item>
+              <el-dropdown-item command="tray" divided>模拟系统托盘菜单</el-dropdown-item>
+              <el-dropdown-item v-if="!showTour" command="show-tour" divided>显示 27 画面导览条</el-dropdown-item>
+            </el-dropdown-menu>
+          </template>
+        </el-dropdown>
+        <el-button size="small" plain @click="settingsVisible = true">设置</el-button>
+        <el-button size="small" type="warning" plain @click="locked = true">锁屏</el-button>
+      </div>
+    </header>
+
+    <!-- 多标签工作区栏 -->
+    <nav v-if="!fullscreen" class="tabbar">
+      <div class="tab-item" :class="{ active: activeTabId === 'home' }" @click="activeTabId = 'home'">
+        <span class="tab-dot" style="background:#0284c7"></span>
+        <span>连接中心</span>
+      </div>
+      <div v-for="tab in openTabs" :key="tab.id" class="tab-item" :class="{ active: activeTabId === tab.id }" @click="activeTabId = tab.id">
+        <span class="tab-dot" :style="{ background: tab.type === 'wall' ? '#7c3aed' : (tab.host.env === 'prod' ? '#e11d48' : '#10b981') }"></span>
+        <span>{{ tab.title }}</span>
+        <span class="tab-close" @click.stop="closeTab(tab.id)">×</span>
+      </div>
+    </nav>
+
+    <!-- 画面一/二：连接管理中心 -->
+    <div v-if="activeTabId === 'home'" class="workspace">
+      <aside class="sidebar">
+        <div>
+          <div class="nav-title">快捷视图</div>
+          <div class="nav-item" :class="{ active: activeNav === 'all' }" @click="activeNav = 'all'"><span>全部主机</span><span class="nav-pill p-sky">{{ hosts.length }}</span></div>
+          <div class="nav-item" :class="{ active: activeNav === 'fav' }" @click="activeNav = 'fav'"><span>常用收藏</span><span class="nav-pill p-amber">{{ hosts.filter(h => h.favorite).length }}</span></div>
+          <div class="nav-item" :class="{ active: activeNav === 'online' }" @click="activeNav = 'online'"><span>在线主机</span><span class="nav-pill p-emerald">{{ hosts.filter(h => h.online).length }}</span></div>
+        </div>
+        <div>
+          <div class="nav-title">分组目录</div>
+          <div class="nav-item" :class="{ active: activeNav === 'prod' }" @click="activeNav = 'prod'"><span>华东生产集群</span><span class="nav-pill p-rose">{{ hosts.filter(h => h.group === 'prod').length }}</span></div>
+          <div class="nav-item" :class="{ active: activeNav === 'dev' }" @click="activeNav = 'dev'"><span>研发测试环境</span><span class="nav-pill p-emerald">{{ hosts.filter(h => h.group === 'dev').length }}</span></div>
+          <div class="nav-item" :class="{ active: activeNav === 'home' }" @click="activeNav = 'home'"><span>家庭 NAS 与树莓派</span><span class="nav-pill p-amber">{{ hosts.filter(h => h.group === 'home').length }}</span></div>
+        </div>
+        <div>
+          <div class="nav-title">协议与通道</div>
+          <div class="nav-item" :class="{ active: activeNav === 'ssh' }" @click="activeNav = 'ssh'"><span>SSH 跳板隧道</span><span class="nav-pill p-violet">{{ hosts.filter(h => h.sshTunnel).length }}</span></div>
+          <div class="nav-item" :class="{ active: activeNav === 'mac' }" @click="activeNav = 'mac'"><span>macOS 屏幕共享</span><span class="nav-pill p-sky">{{ hosts.filter(h => h.os === 'mac').length }}</span></div>
+        </div>
+      </aside>
+
+      <main class="center-main">
+        <div class="toolbar">
+          <div class="toolbar-left">
+            <h2>{{ navTitleMap[activeNav] }}</h2>
+            <el-input v-model="searchKey" size="small" placeholder="搜索主机名 / IP / 系统..." style="width:210px" clearable></el-input>
+          </div>
+          <div class="toolbar-right">
+            <el-radio-group v-model="viewMode" size="small">
+              <el-radio-button value="card">卡片视图</el-radio-button>
+              <el-radio-button value="table">列表视图</el-radio-button>
+            </el-radio-group>
+            <el-button size="small" plain @click="templatesVisible = true">从模板新建</el-button>
+            <el-button type="primary" size="small" @click="openCreateDrawer('basic')">+ 新建连接</el-button>
+          </div>
+        </div>
+
+        <div v-if="viewMode === 'card'" class="host-grid">
+          <div v-for="h in filteredHosts" :key="h.id" class="host-card">
+            <div class="host-thumb" :class="'thumb-' + h.os" @click="connectHost(h)">
+              <div class="thumb-top">
+                <span class="env-tag" :class="'env-' + h.env">{{ envLabel[h.env] }}</span>
+                <span class="rtt-tag" :class="{ off: !h.online }">
+                  <span class="tab-dot" :style="{ background: h.online ? '#10b981' : '#cbd5e1' }"></span>
+                  {{ h.online ? h.rtt + ' ms' : '离线' }}
+                </span>
+              </div>
+              <div class="thumb-screen"><span>{{ h.osName }}</span><span>{{ h.resolution }}</span></div>
+            </div>
+            <div class="host-body">
+              <div class="host-head">
+                <span class="host-name" :title="h.name">{{ h.name }}</span>
+                <span class="star-btn" :class="{ on: h.favorite }" @click="h.favorite = !h.favorite">★</span>
+              </div>
+              <div class="host-addr">{{ h.host }}:{{ h.port }}</div>
+              <div class="host-foot">
+                <div class="host-badges">
+                  <span class="mini-badge">{{ h.encoding }}</span>
+                  <span v-if="h.sshTunnel" class="mini-badge ssh">SSH 隧道</span>
+                  <span v-if="h.auth === 'ARD'" class="mini-badge">ARD</span>
+                </div>
+                <div style="display:flex;gap:4px;">
+                  <el-button size="small" text @click="openEditDrawer(h)">编辑</el-button>
+                  <el-button v-if="h.online" size="small" type="primary" plain @click="connectHost(h)">连接</el-button>
+                  <el-button v-else size="small" type="warning" plain @click="wakeHost(h)">唤醒</el-button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <el-table v-else :data="filteredHosts" stripe border style="width:100%;border-radius:12px;overflow:hidden;">
+          <el-table-column type="selection" width="42"></el-table-column>
+          <el-table-column prop="name" label="主机名称" min-width="180"></el-table-column>
+          <el-table-column label="地址" width="180"><template #default="{ row }"><code class="mono-addr">{{ row.host }}:{{ row.port }}</code></template></el-table-column>
+          <el-table-column label="环境" width="132"><template #default="{ row }"><span class="env-tag" :class="'env-' + row.env" style="border:1px solid #e2e8f0;">{{ envLabel[row.env] }}</span></template></el-table-column>
+          <el-table-column label="状态 / 延迟" width="115"><template #default="{ row }"><span class="rtt-tag" :class="{ off: !row.online }" style="border:1px solid #e2e8f0;"><span class="tab-dot" :style="{ background: row.online ? '#10b981' : '#cbd5e1' }"></span>{{ row.online ? row.rtt + ' ms' : '离线' }}</span></template></el-table-column>
+          <el-table-column label="通道" width="100"><template #default="{ row }">{{ row.sshTunnel ? 'SSH 隧道' : '直连' }}</template></el-table-column>
+          <el-table-column label="操作" width="160" fixed="right">
+            <template #default="{ row }">
+              <el-button size="small" type="primary" link @click="connectHost(row)">连接</el-button>
+              <el-button size="small" link @click="openEditDrawer(row)">编辑</el-button>
+              <el-button size="small" type="danger" link @click="deleteHost(row)">删除</el-button>
+            </template>
+          </el-table-column>
+        </el-table>
+      </main>
+    </div>
+
+    <!-- 画面三/四/五：远程桌面会话页 -->
+    <div v-else-if="currentTab && currentTab.type === 'session'" class="session-view">
+      <div v-if="currentTab.host.env === 'prod' && !fullscreen" class="prod-banner">
+        <span>生产环境安全提示：当前正在访问 <b>{{ currentTab.host.name }}</b>（{{ currentTab.host.host }}），默认开启只读防误触保护。</span>
+        <el-button size="small" type="danger" plain @click="currentTab.readOnly = !currentTab.readOnly">{{ currentTab.readOnly ? '解除只读保护' : '一键切回只读' }}</el-button>
+      </div>
+
+      <div v-if="currentTab.reconnecting" class="reconnect-banner">
+        <span>网络波动已断开，正在按指数退避策略自动重连（第 2 次尝试，3 秒后重试）…</span>
+        <div style="display:flex;gap:6px;">
+          <el-button size="small" type="warning" @click="currentTab.reconnecting = false; ElMessage.success('已立即重连恢复')">立即重连</el-button>
+          <el-button size="small" plain @click="currentTab.reconnecting = false">取消</el-button>
+        </div>
+      </div>
+
+      <div class="float-toolbar-wrap">
+        <div class="float-toolbar">
+          <el-dropdown @command="cmd => changeQuality(currentTab, cmd)">
+            <el-button size="small" type="primary" plain round>画质：{{ currentTab.quality }} ▾</el-button>
+            <template #dropdown>
+              <el-dropdown-menu>
+                <el-dropdown-item command="智能自适应">智能自适应（推荐）</el-dropdown-item>
+                <el-dropdown-item command="原画无损">原画无损 (ZRLE)</el-dropdown-item>
+                <el-dropdown-item command="高清流畅">高清流畅 (Tight)</el-dropdown-item>
+                <el-dropdown-item command="极速省流">极速省流 (低带宽)</el-dropdown-item>
+              </el-dropdown-menu>
+            </template>
+          </el-dropdown>
+          <el-dropdown @command="cmd => currentTab.scale = cmd">
+            <el-button size="small" round>缩放：{{ currentTab.scale }} ▾</el-button>
+            <template #dropdown>
+              <el-dropdown-menu>
+                <el-dropdown-item command="自适应">自适应窗口</el-dropdown-item>
+                <el-dropdown-item command="100%">1:1 原始像素</el-dropdown-item>
+                <el-dropdown-item command="铺满">铺满画面</el-dropdown-item>
+              </el-dropdown-menu>
+            </template>
+          </el-dropdown>
+          <el-button size="small" round @click="switchMonitor(currentTab)">屏幕：{{ currentTab.monitor }}</el-button>
+          <el-button size="small" round @click="macrosVisible = true">组合键 / 宏</el-button>
+          <el-button size="small" round @click="imeVisible = true">中文输入</el-button>
+          <el-button size="small" type="success" plain round @click="sftpVisible = true">文件传输</el-button>
+          <el-button size="small" round @click="takeScreenshot(currentTab)">截图</el-button>
+          <el-button size="small" :type="currentTab.recording ? 'danger' : 'default'" round @click="toggleRecord(currentTab)">
+            <span v-if="currentTab.recording" class="rec-dot"></span>{{ currentTab.recording ? '停止录屏' : '录屏' }}
+          </el-button>
+          <el-button size="small" :type="currentTab.annotating ? 'danger' : 'default'" plain round @click="toggleAnnotate(currentTab)">{{ currentTab.annotating ? '退出标注' : '画笔标注' }}</el-button>
+          <el-button size="small" :type="currentTab.readOnly ? 'warning' : 'default'" round @click="currentTab.readOnly = !currentTab.readOnly">{{ currentTab.readOnly ? '只读中' : '只读' }}</el-button>
+          <el-button size="small" round @click="fullscreen = !fullscreen">{{ fullscreen ? '退出全屏' : '全屏' }}</el-button>
+          <el-button size="small" type="danger" plain round @click="fullscreen = false; closeTab(currentTab.id)">断开</el-button>
+        </div>
+      </div>
+
+      <div class="canvas-stage">
+        <div class="remote-screen" :class="{ readonly: currentTab.readOnly }">
+          <div class="remote-desktop-area">
+            <div class="desk-icons">
+              <div class="desk-icon" @click="ElMessage.info('远程桌面：打开此电脑')"><div class="desk-icon-box" style="background:linear-gradient(135deg,#0ea5e9,#2563eb)">PC</div><span>此电脑</span></div>
+              <div class="desk-icon" @click="sftpVisible = true"><div class="desk-icon-box" style="background:linear-gradient(135deg,#10b981,#059669)">FS</div><span>共享目录</span></div>
+              <div class="desk-icon" @click="ElMessage.info('远程桌面：打开系统日志')"><div class="desk-icon-box" style="background:linear-gradient(135deg,#8b5cf6,#6d28d9)">SH</div><span>终端</span></div>
+            </div>
+            <div class="sim-win">
+              <div class="sim-win-head"><span>终端 · {{ currentTab.host.name }}</span><span style="color:#94a3b8;">— □ ×</span></div>
+              <div class="sim-win-body">
+                <div class="mock-term">
+                  $ hostname<br>{{ currentTab.host.name }} ({{ currentTab.host.host }})<br>
+                  $ uptime<br>21:05:11 up 42 days, 8:03, 1 user, load: 0.21, 0.18, 0.15<br>
+                  $ rfb-session --status<br>[OK] {{ currentTab.host.sshTunnel ? 'SSH2 Tunnel + Tight' : 'Direct RFB 3.8' }} · 58 FPS
+                </div>
+                <div style="margin-top:10px;display:flex;gap:6px;flex-wrap:wrap;">
+                  <el-button size="small" type="primary" plain :disabled="currentTab.readOnly" @click="ElMessage.success('已向远程窗口发送鼠标点击')">模拟远程点击</el-button>
+                  <el-button size="small" plain @click="tearoffVisible = true">独立成窗</el-button>
+                  <el-button size="small" plain @click="currentTab.reconnecting = true">模拟断线</el-button>
+                </div>
+              </div>
+            </div>
+            <div class="sim-win">
+              <div class="sim-win-head"><span>会话实时监控</span><el-tag size="small" :type="currentTab.readOnly ? 'warning' : 'success'">{{ currentTab.readOnly ? '只读观察' : '可控制' }}</el-tag></div>
+              <div class="sim-win-body">
+                <el-descriptions :column="1" size="small" border>
+                  <el-descriptions-item label="主机地址">{{ currentTab.host.host }}:{{ currentTab.host.port }}</el-descriptions-item>
+                  <el-descriptions-item label="操作系统">{{ currentTab.host.osName }}</el-descriptions-item>
+                  <el-descriptions-item label="加密通道">{{ currentTab.host.sshTunnel ? 'SSH2 跳板加密' : 'VeNCrypt TLS' }}</el-descriptions-item>
+                  <el-descriptions-item label="画质/缩放">{{ currentTab.quality }} / {{ currentTab.scale }}</el-descriptions-item>
+                  <el-descriptions-item label="剪贴板">双向 UTF-8 / GBK 同步</el-descriptions-item>
+                </el-descriptions>
+              </div>
+            </div>
+            <canvas v-if="currentTab.annotating" ref="annotCanvas" class="annot-canvas" @mousedown="startDraw" @mousemove="onDraw" @mouseup="endDraw" @mouseleave="endDraw"></canvas>
+            <div v-if="currentTab.annotating" class="annot-badge">
+              <span>画笔标注中（按住鼠标左键在画面上涂鸦）</span>
+              <el-button size="small" round @click="clearCanvas">清空</el-button>
+            </div>
+          </div>
+          <div class="remote-taskbar">
+            <span>开始 · {{ currentTab.host.osName }} · {{ currentTab.host.resolution }}</span>
+            <span>{{ currentTab.readOnly ? '🔒 键鼠已锁定' : '⌨️ Mac Cmd ↔ Win Ctrl' }} · 21:05</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="hud-footer">
+        <span class="hud-pill">{{ currentTab.host.sshTunnel ? 'SSH 隧道已加密' : 'TLS 已加密' }} · {{ currentTab.host.encoding }} · 58 FPS</span>
+        <span class="hud-pill">延迟 {{ currentTab.host.rtt }} ms · 下行 410 KB/s · {{ currentTab.monitor }}</span>
+      </div>
+    </div>
+
+    <!-- 画面六：分屏监控墙 -->
+    <div v-else-if="currentTab && currentTab.type === 'wall'" class="wall-view">
+      <div class="toolbar" style="margin-bottom:0">
+        <div class="toolbar-left"><h2>多机分屏监控墙（点击任意小窗直切单机控制）</h2></div>
+        <div class="toolbar-right">
+          <el-radio-group v-model="wallLayout" size="small">
+            <el-radio-button value="wall-1x2">1 × 2</el-radio-button>
+            <el-radio-button value="wall-2x2">2 × 2</el-radio-button>
+            <el-radio-button value="wall-3x3">3 × 3</el-radio-button>
+          </el-radio-group>
+        </div>
+      </div>
+      <div class="wall-grid" :class="wallLayout">
+        <div v-for="h in hosts.filter(x => x.online).slice(0, wallLayout === 'wall-1x2' ? 2 : wallLayout === 'wall-2x2' ? 4 : 6)" :key="h.id" class="wall-tile" @click="connectHost(h)">
+          <div class="wall-tile-head"><span>{{ h.name }}</span><el-tag size="small" type="success">{{ h.rtt }} ms · 15 FPS</el-tag></div>
+          <div class="wall-tile-body" :class="'thumb-' + h.os"><b>{{ h.osName }} ({{ h.resolution }})</b><span>{{ h.host }}:{{ h.port }} · 点击接管控制</span></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 全部弹窗与抽屉（7 ~ 27） -->
+  <el-dialog v-model="tearoffVisible" title="独立窗口会话（示意说明 · 原型内无法真正弹出系统窗口）" width="680px">
+    <div class="mock-term" style="margin-bottom:10px;">[独立原生窗口模式] 已从主窗口分离，可拖拽至副显示器单独操作。<br>Resolution: 1920×1080 · Tight Encoding · 60 FPS · RTT 12 ms</div>
+    <template #footer><el-button size="small" type="primary" @click="tearoffVisible = false; ElMessage.success('已合并回主窗口标签栏')">合并回主窗口</el-button></template>
+  </el-dialog>
+
+  <el-dialog v-model="connectingVisible" title="正在建立远程连接…" width="460px">
+    <el-steps :active="connectStep" finish-status="success" direction="vertical" style="height:210px;">
+      <el-step title="TCP 握手与网络探测" description="10.20.8.15:5900 · RTT 12 ms"></el-step>
+      <el-step title="建立 SSH2 跳板加密隧道" description="bastion.internal:22 → 本地端口转发"></el-step>
+      <el-step title="RFB 3.8 协议握手与安全认证" description="VeNCrypt TLSv1.3 验证通过"></el-step>
+      <el-step title="首帧桌面渲染就绪" description="1920×1080 · Tight 编码"></el-step>
+    </el-steps>
+    <template #footer>
+      <el-button size="small" @click="connectingVisible = false">取消</el-button>
+      <el-button size="small" type="primary" @click="connectingVisible = false; connectHost(hosts[0])">进入会话</el-button>
+    </template>
+  </el-dialog>
+
+  <el-dialog v-model="authPwdVisible" title="需要身份认证 · Mac Studio M2 Ultra" width="420px">
+    <el-form label-width="80px" size="small">
+      <el-form-item label="认证方式"><el-tag type="primary">Apple Remote Desktop (ARD)</el-tag></el-form-item>
+      <el-form-item label="用户名"><el-input model-value="dev01"></el-input></el-form-item>
+      <el-form-item label="密码"><el-input v-model="authPwd" type="password" show-password placeholder="请输入远程主机密码"></el-input></el-form-item>
+      <el-form-item label="安全保存"><el-checkbox :model-value="true">加密保存到系统钥匙串（Keychain / DPAPI）</el-checkbox></el-form-item>
+    </el-form>
+    <template #footer>
+      <el-button size="small" @click="authPwdVisible = false">取消</el-button>
+      <el-button size="small" type="primary" @click="authPwdVisible = false; connectHost(hosts[1])">验证并连接</el-button>
+    </template>
+  </el-dialog>
+
+  <el-dialog v-model="tlsCertVisible" title="首次连接安全核验（VeNCrypt TLS 证书）" width="500px">
+    <el-alert type="warning" :closable="false" style="margin-bottom:12px;" title="首次连接该主机，请核对服务端 TLS 证书指纹，防止中间人攻击"></el-alert>
+    <el-descriptions :column="1" size="small" border>
+      <el-descriptions-item label="主机地址">10.20.8.15:5900</el-descriptions-item>
+      <el-descriptions-item label="颁发对象">CN=prod-east-01.internal</el-descriptions-item>
+      <el-descriptions-item label="SHA-256 指纹"><code>8F:3A:91:C4:7E:02:B8:1D:44:6A:9E:2C:11:F0:5B:82</code></el-descriptions-item>
+    </el-descriptions>
+    <template #footer>
+      <el-button size="small" @click="tlsCertVisible = false">拒绝连接</el-button>
+      <el-button size="small" type="primary" @click="tlsCertVisible = false; ElMessage.success('已信任该证书指纹'); connectHost(hosts[0])">信任并继续连接</el-button>
+    </template>
+  </el-dialog>
+
+  <el-dialog v-model="connFailVisible" title="连接失败 · 排障建议" width="480px">
+    <el-result icon="error" title="无法连接到 192.168.1.120:5900" sub-title="错误码 ECONNREFUSED：目标主机未响应或 VNC 服务未启动">
+      <template #extra>
+        <div style="text-align:left;background:#f8fafc;padding:10px 12px;border-radius:8px;font-size:12px;color:#475569;margin-bottom:12px;">
+          1. 检查目标主机是否已开机（可尝试发送 Wake-on-LAN 唤醒）；<br>
+          2. 确认防火墙已放行 5900 端口，或改用 SSH 跳板隧道连接。
+        </div>
+        <el-button size="small" type="warning" @click="connFailVisible = false; wakeHost(hosts[3])">发送 WoL 唤醒</el-button>
+        <el-button size="small" type="primary" @click="connFailVisible = false; openConnecting()">重试连接</el-button>
+      </template>
+    </el-result>
+  </el-dialog>
+
+  <el-drawer v-model="drawerVisible" :title="editingId ? '编辑主机连接' : '新建 VNC 连接'" size="500px">
+    <el-tabs v-model="drawerTab">
+      <el-tab-pane label="基础连接" name="basic">
+        <el-form :model="form" label-width="88px" size="small">
+          <el-form-item label="主机名称"><el-input v-model="form.name" placeholder="例如：华东业务主机-02"></el-input></el-form-item>
+          <el-form-item label="主机地址"><el-input v-model="form.host" placeholder="192.168.1.100"></el-input></el-form-item>
+          <el-form-item label="端口"><el-input-number v-model="form.port" :min="1" :max="65535"></el-input-number></el-form-item>
+          <el-form-item label="所属分组">
+            <el-select v-model="form.group" style="width:100%">
+              <el-option label="华东生产集群" value="prod"></el-option>
+              <el-option label="研发测试环境" value="dev"></el-option>
+              <el-option label="家庭 NAS 与树莓派" value="home"></el-option>
+            </el-select>
+          </el-form-item>
+          <el-form-item label="操作系统">
+            <el-select v-model="form.os" style="width:100%">
+              <el-option label="Windows" value="win"></el-option>
+              <el-option label="macOS (屏幕共享)" value="mac"></el-option>
+              <el-option label="Linux (Ubuntu/CentOS)" value="lin"></el-option>
+              <el-option label="Raspberry Pi" value="pi"></el-option>
+            </el-select>
+          </el-form-item>
+          <el-form-item label="环境标签">
+            <el-radio-group v-model="form.env">
+              <el-radio-button value="prod">生产</el-radio-button>
+              <el-radio-button value="dev">测试</el-radio-button>
+              <el-radio-button value="mac">编译机</el-radio-button>
+              <el-radio-button value="home">家庭</el-radio-button>
+            </el-radio-group>
+          </el-form-item>
+        </el-form>
+      </el-tab-pane>
+      <el-tab-pane label="认证与隧道" name="sec">
+        <el-form :model="form" label-width="96px" size="small">
+          <el-form-item label="认证方式">
+            <el-select v-model="form.auth" style="width:100%">
+              <el-option label="标准 VNC 密码" value="VNC"></el-option>
+              <el-option label="VeNCrypt (TLS)" value="TLS"></el-option>
+              <el-option label="Apple Remote Desktop (ARD)" value="ARD"></el-option>
+            </el-select>
+          </el-form-item>
+          <el-form-item label="连接密码"><el-input v-model="form.password" type="password" show-password placeholder="加密存入系统钥匙串"></el-input></el-form-item>
+          <el-divider></el-divider>
+          <el-form-item label="SSH 跳板隧道"><el-switch v-model="form.sshTunnel"></el-switch></el-form-item>
+          <template v-if="form.sshTunnel">
+            <el-form-item label="跳板机地址"><el-input v-model="form.sshHost" placeholder="bastion.example.com:22"></el-input></el-form-item>
+            <el-form-item label="SSH 用户名"><el-input v-model="form.sshUser" placeholder="ops"></el-input></el-form-item>
+            <el-form-item label="认证密钥"><el-tag type="info">~/.ssh/id_ed25519 (SSH Agent)</el-tag></el-form-item>
+          </template>
+        </el-form>
+      </el-tab-pane>
+      <el-tab-pane label="显示与画质" name="disp">
+        <el-form :model="form" label-width="115px" size="small">
+          <el-form-item label="首选编码">
+            <el-select v-model="form.encoding" style="width:100%">
+              <el-option label="Tight（推荐）" value="Tight"></el-option>
+              <el-option label="ZRLE（文字锐利）" value="ZRLE"></el-option>
+              <el-option label="Hextile" value="Hextile"></el-option>
+            </el-select>
+          </el-form-item>
+          <el-form-item label="默认缩放"><el-tag>自适应窗口（Retina 清晰）</el-tag></el-form-item>
+          <el-form-item label="跟随窗口改分辨率"><el-switch :model-value="true"></el-switch></el-form-item>
+        </el-form>
+      </el-tab-pane>
+      <el-tab-pane label="键位与高级" name="adv">
+        <el-form :model="form" label-width="115px" size="small">
+          <el-form-item label="键位映射"><el-tag type="info">macOS Cmd ↔ Windows Ctrl</el-tag></el-form-item>
+          <el-form-item label="剪贴板同步"><el-switch :model-value="true"></el-switch></el-form-item>
+          <el-form-item label="生产只读保护"><el-switch :model-value="form.env === 'prod'"></el-switch></el-form-item>
+          <el-form-item label="WoL MAC 地址"><el-input placeholder="AA:BB:CC:DD:EE:FF（可选）"></el-input></el-form-item>
+        </el-form>
+      </el-tab-pane>
+    </el-tabs>
+    <template #footer>
+      <div style="display:flex;justify-content:space-between;width:100%;">
+        <el-button size="small" @click="ElMessage.success('TCP 握手成功，延迟 11 ms，支持 RFB 3.8')">测试连通性</el-button>
+        <div>
+          <el-button size="small" @click="drawerVisible = false">取消</el-button>
+          <el-button size="small" type="primary" @click="saveHost">保存连接</el-button>
+        </div>
+      </div>
+    </template>
+  </el-drawer>
+
+  <el-dialog v-model="templatesVisible" title="连接模板库（一键套用最佳实践参数）" width="580px">
+    <el-table :data="templates" size="small" border>
+      <el-table-column prop="name" label="模板名称" width="160"></el-table-column>
+      <el-table-column prop="desc" label="预设参数"></el-table-column>
+      <el-table-column label="操作" width="95"><template #default="{ row }"><el-button size="small" type="primary" link @click="useTemplate(row)">使用模板</el-button></template></el-table-column>
+    </el-table>
+  </el-dialog>
+
+  <el-drawer v-model="sftpVisible" title="SFTP / VNC 双栏文件传输管理器" size="680px">
+    <el-alert type="success" :closable="false" style="margin-bottom:12px" title="已通过 SSH2 加密通道连接远程文件系统，支持拖拽上传与断点续传"></el-alert>
+    <div style="display:flex;gap:8px;margin-bottom:12px;">
+      <el-button size="small" type="primary" @click="simulateTransfer('上传 release-v1.0.tar.gz')">上传选中到远程 →</el-button>
+      <el-button size="small" plain @click="simulateTransfer('下载 app-error.log')">← 下载选中到本地</el-button>
+    </div>
+    <el-progress v-if="transferPct > 0" :percentage="transferPct" style="margin-bottom:12px"></el-progress>
+    <div class="sftp-split">
+      <div class="sftp-pane">
+        <div class="sftp-pane-head"><span>本地目录：~/Desktop</span><span>3 项</span></div>
+        <el-table :data="localFiles" size="small"><el-table-column prop="name" label="文件名"></el-table-column><el-table-column prop="size" label="大小" width="80"></el-table-column></el-table>
+      </div>
+      <div class="sftp-pane">
+        <div class="sftp-pane-head"><span>远程目录：/home/ops/workspace</span><span>3 项</span></div>
+        <el-table :data="sftpFiles" size="small"><el-table-column prop="name" label="文件名"></el-table-column><el-table-column prop="size" label="大小" width="80"></el-table-column></el-table>
+      </div>
+    </div>
+  </el-drawer>
+
+  <el-dialog v-model="lanVisible" title="局域网 VNC 设备自动发现（mDNS + 5900 端口扫描）" width="560px">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
+      <span style="font-size:12.5px;color:#64748b;">扫描网段：192.168.1.0/24 &amp; _rfb._tcp.local</span>
+      <el-button size="small" type="primary" :loading="scanning" @click="runLanScan">重新扫描</el-button>
+    </div>
+    <el-table :data="lanDevices" size="small" border>
+      <el-table-column prop="name" label="发现设备"></el-table-column>
+      <el-table-column prop="addr" label="地址" width="160"></el-table-column>
+      <el-table-column prop="proto" label="协议" width="100"></el-table-column>
+      <el-table-column label="操作" width="95"><template #default="{ row }"><el-button size="small" type="primary" link @click="importLanDevice(row)">一键导入</el-button></template></el-table-column>
+    </el-table>
+  </el-dialog>
+
+  <el-dialog v-model="imeVisible" title="中文输入法（IME）辅助发送框" width="460px">
+    <p style="margin:0 0 10px;font-size:12.5px;color:#64748b;">当远端老旧 VNC 服务端无法直接响应本地中文输入法时，在此输入后一键注入远程焦点。</p>
+    <el-input v-model="imeText" type="textarea" :rows="3" placeholder="在这里流畅输入中文内容…"></el-input>
+    <template #footer><el-button size="small" @click="imeVisible = false">关闭</el-button><el-button size="small" type="primary" @click="sendImeText">发送到远程焦点</el-button></template>
+  </el-dialog>
+
+  <el-dialog v-model="macrosVisible" title="系统组合键（固定 5 组 · 自定义宏尚未实现）" width="480px">
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px;">
+      <el-button size="small" type="primary" plain @click="sendHotkey('Ctrl + Alt + Del')">Ctrl + Alt + Del</el-button>
+      <el-button size="small" plain @click="sendHotkey('Win + L (锁屏)')">Win + L（锁屏）</el-button>
+      <el-button size="small" plain @click="sendHotkey('Alt + Tab')">Alt + Tab</el-button>
+      <el-button size="small" plain @click="sendHotkey('Ctrl + Shift + Esc')">任务管理器</el-button>
+      <el-button size="small" plain @click="sendHotkey('Cmd + Space')">Cmd + Space</el-button>
+    </div>
+    <el-alert type="info" :closable="false" title="提示：全屏模式下可自动捕获系统快捷键并透传给远程主机"></el-alert>
+  </el-dialog>
+
+  <el-dialog v-model="mediaVisible" title="截图与录屏媒体库" width="600px">
+    <el-table :data="mediaItems" size="small" border>
+      <el-table-column prop="name" label="文件名"></el-table-column>
+      <el-table-column prop="type" label="类型" width="75"></el-table-column>
+      <el-table-column prop="size" label="大小" width="85"></el-table-column>
+      <el-table-column prop="time" label="时间" width="135"></el-table-column>
+    </el-table>
+  </el-dialog>
+
+  <el-dialog v-model="logsVisible" title="连接历史与操作审计日志" width="660px">
+    <div style="margin-bottom:10px;display:flex;justify-content:flex-end;">
+      <el-button size="small" plain @click="ElMessage.success('已导出诊断日志包 openvnc-diagnostics.zip')">导出诊断包</el-button>
+    </div>
+    <el-table :data="auditLogs" size="small" border>
+      <el-table-column prop="time" label="时间" width="140"></el-table-column>
+      <el-table-column prop="host" label="目标主机"></el-table-column>
+      <el-table-column prop="action" label="事件" width="140"></el-table-column>
+      <el-table-column prop="rtt" label="平均延迟" width="85"></el-table-column>
+    </el-table>
+  </el-dialog>
+
+  <el-dialog v-model="backupVisible" title="导入导出与加密备份（示意 · 导入向导与导出对话框尚未实现）" width="520px">
+    <el-space direction="vertical" alignment="stretch" style="width:100%;">
+      <el-alert type="success" :closable="false" title="支持 AES-256-GCM 加密导出 .ovnc 备份包，方便多设备安全同步"></el-alert>
+      <div style="display:flex;gap:10px;margin-top:6px;">
+        <el-button type="primary" size="small" @click="ElMessage.success('已生成加密备份包 OpenVNCForMe-20261208.ovnc')">导出加密备份 (.ovnc)</el-button>
+        <el-button size="small" plain @click="ElMessage.success('已导入 3 条 .vnc / CSV 主机配置')">导入 .vnc / Remmina / CSV</el-button>
+      </div>
+    </el-space>
+  </el-dialog>
+
+  <el-dialog v-model="settingsVisible" title="系统设置中心" width="640px">
+    <el-tabs tab-position="left" style="min-height:250px;">
+      <el-tab-pane label="常规与外观">
+        <el-form label-width="120px" size="small">
+          <el-form-item label="界面语言"><el-tag>简体中文（中国版）</el-tag></el-form-item>
+          <el-form-item label="主题配色">
+            <el-radio-group v-model="themeName" size="small" @change="applyTheme">
+              <el-radio-button value="sky">晴空青蓝</el-radio-button>
+              <el-radio-button value="emerald">翡翠森绿</el-radio-button>
+              <el-radio-button value="violet">薰衣草紫</el-radio-button>
+              <el-radio-button value="amber">暖阳琥珀</el-radio-button>
+            </el-radio-group>
+          </el-form-item>
+          <el-form-item label="最小化到托盘"><el-switch :model-value="true"></el-switch></el-form-item>
+        </el-form>
+      </el-tab-pane>
+      <el-tab-pane label="键位与输入">
+        <el-form label-width="120px" size="small">
+          <el-form-item label="Mac→Win 映射"><el-tag type="info">Cmd ↔ Ctrl（办公模式）</el-tag></el-form-item>
+          <el-form-item label="中文辅助框快捷键"><el-tag>Ctrl + Shift + I</el-tag></el-form-item>
+        </el-form>
+      </el-tab-pane>
+      <el-tab-pane label="安全与凭据">
+        <el-form label-width="120px" size="small">
+          <el-form-item label="凭据存储"><el-tag type="success">系统钥匙串加密托管</el-tag></el-form-item>
+          <el-form-item label="空闲自动锁屏"><el-select model-value="15分钟" style="width:140px"><el-option label="15分钟" value="15分钟"></el-option></el-select></el-form-item>
+        </el-form>
+      </el-tab-pane>
+      <el-tab-pane label="托盘与更新">
+        <el-space direction="vertical" alignment="start">
+          <el-button size="small" plain @click="ElMessage.info('当前已是最新版本 v1.0.0-design（支持 Win x64/ARM64 与 macOS Universal）')">检查跨平台更新</el-button>
+        </el-space>
+      </el-tab-pane>
+    </el-tabs>
+  </el-dialog>
+
+  <el-dialog v-model="trayVisible" title="系统托盘快捷菜单模拟（Windows 任务栏 / macOS 菜单栏）" width="340px">
+    <div style="display:flex;flex-direction:column;gap:8px;">
+      <el-button v-for="h in hosts.filter(x => x.favorite)" :key="h.id" size="small" plain @click="trayVisible = false; connectHost(h)">★ 直连：{{ h.name }}</el-button>
+      <el-divider style="margin:6px 0;"></el-divider>
+      <el-button size="small" type="primary" plain @click="trayVisible = false; activeTabId = 'home'">打开主窗口</el-button>
+      <el-button size="small" type="warning" plain @click="trayVisible = false; locked = true">立即锁定应用</el-button>
+    </div>
+  </el-dialog>
+
+  <el-dialog v-model="wolVisible" title="Wake-on-LAN (WoL) 局域网魔术包唤醒" width="440px">
+    <el-form label-width="90px" size="small">
+      <el-form-item label="目标主机"><el-input model-value="客厅树莓派控制端 (192.168.1.120)"></el-input></el-form-item>
+      <el-form-item label="MAC 地址"><el-input model-value="DC:A6:32:8F:12:4B"></el-input></el-form-item>
+      <el-form-item label="广播地址"><el-input model-value="192.168.1.255 : 9"></el-input></el-form-item>
+    </el-form>
+    <template #footer>
+      <el-button size="small" @click="wolVisible = false">取消</el-button>
+      <el-button size="small" type="warning" @click="wolVisible = false; wakeHost(hosts[3])">立即发送魔术包</el-button>
+    </template>
+  </el-dialog>
+
+  <el-dialog v-model="summaryVisible" title="会话已结束 · 本次连接小结（静态示意 · 数据未接入真实会话）" width="520px">
+    <el-descriptions :column="2" size="small" border>
+      <el-descriptions-item label="目标主机">华东核心业务主机-01</el-descriptions-item>
+      <el-descriptions-item label="连接时长">00:38:14</el-descriptions-item>
+      <el-descriptions-item label="平均延迟">12 ms</el-descriptions-item>
+      <el-descriptions-item label="平均帧率">58 FPS</el-descriptions-item>
+      <el-descriptions-item label="下行流量">86.4 MB</el-descriptions-item>
+      <el-descriptions-item label="加密通道">SSH2 + Tight</el-descriptions-item>
+    </el-descriptions>
+    <template #footer>
+      <el-button size="small" @click="summaryVisible = false">关闭</el-button>
+      <el-button size="small" type="primary" @click="summaryVisible = false; connectHost(hosts[0])">再次连接</el-button>
+    </template>
+  </el-dialog>
+
+  <el-dialog v-model="updateVisible" title="检查跨平台更新（electron-updater）" width="480px">
+    <el-alert type="success" :closable="false" style="margin-bottom:12px;" title="发现新版本 v1.1.0（适配 Windows x64/ARM64 与 macOS Universal）"></el-alert>
+    <ul style="margin:0 0 12px;padding-left:20px;font-size:12.5px;color:#475569;line-height:1.7;">
+      <li>新增 3×3 分屏监控墙低带宽模式</li>
+      <li>优化 macOS Retina 高分屏文字锐利度</li>
+      <li>修复老旧 x11vnc 中文剪贴板编码识别问题</li>
+    </ul>
+    <template #footer>
+      <el-button size="small" @click="updateVisible = false">稍后提醒</el-button>
+      <el-button size="small" type="primary" @click="updateVisible = false; ElMessage.success('已开始后台静默下载更新包')">立即下载并升级</el-button>
+    </template>
+  </el-dialog>
+
+  <el-dialog v-model="perfVisible" title="性能监测面板（静态示意 · 数值为写死样例）" width="520px">
+    <div style="display:flex;flex-direction:column;gap:12px;font-size:12.5px;">
+      <div><span>帧率稳定性（58 / 60 FPS）</span><el-progress :percentage="96" status="success"></el-progress></div>
+      <div><span>网络质量（RTT 12 ms · 极佳）</span><el-progress :percentage="92"></el-progress></div>
+      <div><span>Tight / CopyRect 压缩率（节省 78% 带宽）</span><el-progress :percentage="78" color="#7c3aed"></el-progress></div>
+    </div>
+  </el-dialog>
+
+  <div v-if="locked" class="lock-overlay">
+    <div class="lock-card">
+      <div class="brand-logo" style="width:46px;height:46px;font-size:18px;margin:0 auto 12px;">OV</div>
+      <h3 style="margin:0 0 6px;">OpenVNCForMe 已锁定</h3>
+      <p style="margin:0 0 16px;font-size:12.5px;color:#64748b;">为保护生产主机安全，请输入应用主密码解锁</p>
+      <el-input v-model="unlockPwd" type="password" show-password placeholder="输入任意内容点击解锁" @keyup.enter="unlockApp" style="margin-bottom:12px;"></el-input>
+      <el-button type="primary" style="width:100%;" @click="unlockApp">解锁工作区</el-button>
+    </div>
+  </div>
+</div>
+
+<script src="vendor/vue.global.prod.js"></script>
+<script src="vendor/element-plus.full.min.js"></script>
+<script src="vendor/zh-cn.min.js"></script>
+<script src="vendor/element-plus-icons.iife.min.js"></script>
+<script src="prototype.js?v=3"></script>
+</body>
+</html>

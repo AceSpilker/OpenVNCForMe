@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>功能全景与模块设计 · OpenVNCForMe 文档</title>
+<link rel="stylesheet" href="doc.css?v=2">
+</head>
+<body>
+<main class="doc">
+
+  <h1>功能全景与模块设计</h1>
+  <p class="lead">整合 TigerVNC、Remmina、RealVNC、UltraVNC 与国产远程工具的精华能力，规划九大核心模块，兼顾个人开发者、机房运维与家庭 NAS/树莓派管理场景。</p>
+
+  <h2>功能全景总览</h2>
+  <div class="diagram">
+    <div class="dg-layer">
+      <div class="dg-tag dg-t-blue">资产管理</div>
+      <div class="dg-layer-body">
+        <div class="dg-row">
+          <div class="dg-box dg-c-blue"><b>连接中心</b><span>分组树 / 标签 / 卡片&amp;列表</span></div>
+          <div class="dg-box dg-c-blue"><b>快速连接</b><span>地址栏直连 / 历史记录</span></div>
+          <div class="dg-box dg-c-blue"><b>局域网发现</b><span>mDNS / 端口扫描 / WoL 唤醒</span></div>
+        </div>
+      </div>
+    </div>
+    <div class="dg-layer">
+      <div class="dg-tag dg-t-violet">远程会话</div>
+      <div class="dg-layer-body">
+        <div class="dg-row">
+          <div class="dg-box dg-c-violet"><b>多标签 &amp; 分屏</b><span>Tab / 2x2 监控墙 / 独立窗口</span></div>
+          <div class="dg-box dg-c-violet"><b>画质与显示</b><span>自适应帧率 / 多屏切换 / 缩放</span></div>
+          <div class="dg-box dg-c-violet"><b>输入与控制</b><span>键位映射 / 组合键 / 只读观察</span></div>
+        </div>
+      </div>
+    </div>
+    <div class="dg-layer">
+      <div class="dg-tag dg-t-green">效率协作</div>
+      <div class="dg-layer-body">
+        <div class="dg-row">
+          <div class="dg-box dg-c-green"><b>剪贴板同步</b><span>双向文本 / UTF-8&amp;GBK 适配</span></div>
+          <div class="dg-box dg-c-green"><b>文件传输</b><span>SFTP / UltraVNC 拖拽传文件</span></div>
+          <div class="dg-box dg-c-green"><b>录制与标注</b><span>截图 / MP4 录屏 / 屏幕画笔</span></div>
+        </div>
+      </div>
+    </div>
+    <div class="dg-layer">
+      <div class="dg-tag dg-t-amber">安全运维</div>
+      <div class="dg-layer-body">
+        <div class="dg-row">
+          <div class="dg-box dg-c-amber"><b>SSH 跳板隧道</b><span>单跳/多跳 / 私钥与 Agent</span></div>
+          <div class="dg-box dg-c-amber"><b>加密凭据库</b><span>系统钥匙串 / 主密码锁屏</span></div>
+          <div class="dg-box dg-c-amber"><b>导入导出同步</b><span>JSON/CSV / 加密备份 / 审计</span></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <h2>一、连接管理与资产组织</h2>
+  <ul>
+    <li><strong>多级分组与彩色标签</strong>：支持无限层级文件夹（如「生产集群 / 华东机房」「测试环境」「家庭设备」），支持自定义彩色环境标签（生产-珊瑚红、预发-琥珀橙、测试-翡翠绿、个人-薰衣草紫）。</li>
+    <li><strong>卡片视图 / 列表视图一键切换</strong>：卡片视图展示主机上次断开时的<strong>真实桌面缩略图</strong>、系统图标（Windows / macOS / Linux / Raspberry Pi）、延迟徽章（ms）与在线状态圆点；列表视图适合百台以上主机高效检索与批量操作。</li>
+    <li><strong>全局即时搜索与快速直连</strong>：支持按名称、IP、端口、分组、标签、备注模糊搜索（快捷键 <kbd>Cmd/Ctrl</kbd> + <kbd>K</kbd>）；顶部快速连接栏直接输入 <code>192.168.1.10:5901</code> 回车即连，并可一键收藏。</li>
+    <li><strong>在线状态探测</strong>：后台低频异步探测主机 TCP 连通性与 RTT 延迟（可按分组开关），离线主机支持一键发送 <strong>Wake-on-LAN (WoL)</strong> 魔术包唤醒。</li>
+    <li><strong>连接模板</strong>：预设常用连接模板（如「内网高清直连」「公网低带宽」「macOS 屏幕共享」「Linux x11vnc」），新建连接时一键套用编码与安全参数。</li>
+  </ul>
+
+  <h2>二、多标签会话与分屏工作区</h2>
+  <ul>
+    <li><strong>浏览器式多标签页</strong>：同时打开多个远程桌面会话，标签头显示主机名、环境色条、连接状态灯与实时延迟；支持拖拽排序、右键复制会话、关闭其他标签。</li>
+    <li><strong>标签独立成窗（Tear-off）</strong>：将任意会话标签拖出主窗口，变成独立原生窗口，方便在双显示器上同时操作多台机器。</li>
+    <li><strong>分屏监控墙模式</strong>：支持 <code>1x2</code>、<code>2x2</code>、<code>3x3</code> 网格同屏预览，自动切换为低帧率省带宽模式，点击任意画面即可放大接管控制，非常适合机房巡检。</li>
+    <li><strong>断线自动重连</strong>：网络抖动时展示柔和的悬浮重连提示条，按指数退避策略自动重连（可配置重试次数与间隔），无需手动关闭标签。</li>
+  </ul>
+
+  <h2>三、画面渲染、编码与多显示器</h2>
+  <table>
+    <thead>
+      <tr><th>能力项</th><th>详细设计</th></tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>画质档位</strong></td>
+        <td>提供 4 档一键切换：<code>智能自适应（默认）</code>、<code>原画无损</code>、<code>高清流畅</code>、<code>极速省流（16 位色）</code>。</td>
+      </tr>
+      <tr>
+        <td><strong>缩放与适配</strong></td>
+        <td>支持 <code>自适应窗口（保持比例）</code>、<code>1:1 原始像素</code>、<code>铺满窗口</code>；<code>自定义缩放（50%–200%）</code>这一版没有做，在 macOS Retina 与 Windows 高 DPI 下的实际观感也还没有验证过。</td>
+      </tr>
+      <tr>
+        <td><strong>远程分辨率同步</strong></td>
+        <td>支持 RFB ExtendedDesktopSize 扩展，开启「跟随窗口调整远程分辨率」后，拖拽客户端窗口自动通知 TigerVNC / x11vnc 等服务端调整分辨率。</td>
+      </tr>
+      <tr>
+        <td><strong>多显示器切换</strong></td>
+        <td>远程主机存在多块屏幕时，顶部控制栏提供「全部显示 / 显示器 1 / 显示器 2」快速切换按钮。</td>
+      </tr>
+      <tr>
+        <td><strong>性能监测浮窗</strong></td>
+        <td>可选开启右上角迷你 HUD，实时展示 <code>FPS</code>、<code>响应</code>（请求画面到收到画面的时间，取最近 3 秒内的最小值）、<code>下行速率</code>（KB/s 或 MB/s）与当前生效编码（如 Tight / ZRLE）。</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <h2>四、输入控制与跨平台键位适配</h2>
+  <ul>
+    <li><strong>智能键位映射</strong>：针对 macOS 控制 Windows/Linux 的高频痛点，提供可配置的键位映射预设（例如将 macOS 的 <kbd>Cmd</kbd> 映射为远程 <kbd>Ctrl</kbd> 或 <kbd>Win</kbd> 键，支持会话级单独覆盖）。</li>
+    <li><strong>系统组合键快捷菜单</strong>：一键发送本地系统会拦截的组合键，包括 <code>Ctrl + Alt + Del</code>、<code>Win + L</code>（锁屏）、<code>Win + R</code>、<code>Alt + Tab</code>、<code>Alt + F4</code>、<code>Ctrl + Shift + Esc</code>、<code>Cmd + Space</code>，并支持用户自定义常用宏组合键。</li>
+    <li><strong>本地/远程光标模式</strong>：支持「远程原生光标」「本地点状光标」「双光标」三种模式，解决高延迟网络下鼠标拖影问题。</li>
+    <li><strong>只读观察模式（View-Only）</strong>：一键锁定键盘鼠标输入，防止演示、巡检或远程协助时误操作生产环境。</li>
+    <li><strong>中文输入法友好</strong>：支持直接粘贴中文文本、以及「本地输入法框发送」辅助工具，解决部分老旧 VNC 服务端无法直接响应中文 IME 的痛点。</li>
+  </ul>
+
+  <h2>五、剪贴板与文件传输</h2>
+  <ul>
+    <li><strong>双向剪贴板同步</strong>：支持自动双向同步（可单向设为「仅发送」「仅接收」或「禁用」），自动处理 UTF-8 与 Latin-1/GBK 编码转换，避免中文乱码。</li>
+    <li><strong>双通道文件传输</strong>：
+      <ul>
+        <li><strong>SFTP 通道（推荐）</strong>：当连接配置了 SSH 隧道或独立 SSH 凭据时，内置左右双栏文件管理器，支持拖拽上传/下载、断点续传、批量传输队列与进度条。</li>
+        <li><strong>VNC 原生文件传输</strong>：兼容 UltraVNC / TightVNC 服务端的文件传输扩展协议，无需 SSH 也能直接收发文件。</li>
+      </ul>
+    </li>
+  </ul>
+
+  <h2>六、安全认证与 SSH 跳板隧道</h2>
+  <ul>
+    <li><strong>全协议认证支持</strong>：支持无密码、标准 VNC 认证（DES）、VeNCrypt（TLS/X509）、Apple Remote Desktop（ARD 认证，原生直连 macOS 屏幕共享）、RealVNC RSA-AES。</li>
+    <li><strong>内置 SSH 隧道（堡垒机/跳板机）</strong>：无需额外开终端敲 <code>ssh -L</code>，在连接配置中直接勾选「通过 SSH 隧道连接」，支持密码、PEM/OpenSSH 私钥、带口令私钥与 SSH Agent，并支持多跳 ProxyJump。</li>
+    <li><strong>本地安全防线</strong>：凭据优先存入操作系统安全区（macOS Keychain / Windows DPAPI）；支持设置应用主密码与空闲自动锁屏（如 15 分钟无操作锁定）。</li>
+  </ul>
+
+  <h2>七、截图、录屏与运维效率工具</h2>
+  <ul>
+    <li><strong>一键截图</strong>：支持截取当前远程画面并直接复制到系统剪贴板、或保存为 PNG（自动按「主机名_时间戳」命名）。</li>
+    <li><strong>会话录屏</strong>：一键将远程操作录制为 MP4 / WebM 视频，适合故障复盘、操作留痕与教学演示。</li>
+    <li><strong>屏幕临时标注</strong>：在只读观察或会议投屏时，支持在画面上使用画笔/矩形/箭头临时批注，一键清除。</li>
+    <li><strong>局域网自动扫描</strong>：扫描当前网段开放 <code>5900–5910</code> 端口的主机及 mDNS (<code>_rfb._tcp</code>) 广播设备（自动发现局域网内的 Mac 屏幕共享与树莓派），一键批量导入连接库。</li>
+  </ul>
+
+  <h2>八、配置管理、导入导出与本土化</h2>
+  <ul>
+    <li><strong>多格式导入导出</strong>：支持导入标准 <code>.vnc</code> 配置文件、Remmina 配置、CSV 批量主机表；支持将全部连接加密导出为 <code>.ovnc</code> 备份包，方便多台电脑间通过网盘/Git 同步。</li>
+    <li><strong>系统托盘与开机自启</strong>：最小化到系统托盘（Windows 任务栏 / macOS 菜单栏），托盘菜单直接展示「最近连接」与「收藏主机」，一键直连。</li>
+    <li><strong>操作与连接日志</strong>：内置可视化日志面板，按会话记录连接耗时、断开原因、文件传输记录，支持一键导出诊断包便于排障。</li>
+  </ul>
+
+  <div class="callout note">
+<strong>实现说明（与设计的出入）</strong>本页写的是设计目标。截至 2026-12-10，下面这些设计点还没有实现，其余功能都已有代码并经过端到端实测：
+<ul style="margin: 8px 0 0">
+  <li>多标签的<strong>独立窗口</strong>（把标签撕出来）、<strong>多显示器切换</strong>、<strong>自定义缩放比例</strong>（目前是自适应、1:1、铺满三档）。</li>
+  <li>光标只做了「显示本机光标」和「隐藏」（隐藏后看远程画面里画出来的光标）；远程光标形状同步、本地点状光标、双光标没有做。</li>
+  <li>卡片上的缩略图是按系统类型画的示意图，不是主机上次断开时的真实桌面。</li>
+  <li>文件传输走 SFTP：支持选择文件上传、把文件拖进抽屉上传、下载和串行的传输队列；断点续传、从抽屉往外拖下载、UltraVNC / TightVNC 的原生文件传输没有做。</li>
+  <li>认证支持无密码、VNC 密码、VeNCrypt（匿名 TLS / X509）和 ARD；RealVNC 专有的 RSA-AES 只能识别并给出提示。</li>
+  <li>录屏在 Chrome 内核支持时存成 MP4，否则退回 WebM。</li>
+  <li>界面只有简体中文，没有多语言切换。</li>
+</ul>
+另外两处与设计文字略有不同：剪贴板发给远程时，中文默认按 GBK 编码（中文 Windows 的 VNC 服务端按这个读），可以在设置里改成 UTF-8；证书策略「严格拒绝」指的是只接受系统信任的证书链签发的证书。哪些已实测、哪些还没验证，见 <a href="roadmap.html">研发路线图与里程碑</a>。</div>
+
+</main>
+<script src="doc-helper.js"></script>
+</body>
+</html>

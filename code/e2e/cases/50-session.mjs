@@ -1123,46 +1123,90 @@ export async function run(t) {
     return `画笔 ${pen} 像素，撤销、清空，荧光笔透明度 ${Math.round((alpha / 255) * 100)}%，截图里标注色 ${before.count} → ${after.count} 像素`;
   });
 
-  await t.test('剪贴板双向同步：本地复制的内容发给远程（不重复发）；远程剪贴板的变化写进系统剪贴板（不回发）', async () => {
+  await t.test('剪贴板双向同步：本机复制的文字一秒内发到每个会话的远程（不重复发）；远程的变化写进系统剪贴板（不回发）', async () => {
     await prepare(t);
     await openSession(t, '会话-免密');
-    await app.eval(() => {
-      const sessions = document.querySelector('#app').__vue_app__.config.globalProperties.$pinia._s.get('sessions');
-      window.__clip = [];
-      for (const tab of sessions.tabs) {
-        const ws = sessions.runtimeOf(tab.sessionId)?.ws;
-        if (ws && !ws.__clipPatched) {
-          ws.__clipPatched = true;
-          const send = ws.sendClipboard.bind(ws);
-          ws.sendClipboard = (text) => {
-            window.__clip.push(text);
-            return send(text);
-          };
-        }
-      }
-    });
     const E = `process.mainModule.require('electron')`;
-    await t.main.eval(`${E}.clipboard.writeText('本地复制的文字-abc')`);
-    await app.waitFor(() => window.__clip.includes('本地复制的文字-abc'), { timeout: 8000, interval: 200, label: '本地剪贴板里的新内容发给了远程' });
-    const sent = await app.eval(() => window.__clip.length);
-    await new Promise((resolve) => setTimeout(resolve, 4500));
-    t.equal(await app.eval(() => window.__clip.length), sent, '剪贴板内容没变就不会反复发送');
+    const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+    // 这个用例会改写这台机器真实的系统剪贴板：先把原来的文字存下来，测完放回去
+    const saved = await t.main.eval(`${E}.clipboard.readText()`);
+    const patch = () =>
+      app.eval(() => {
+        const sessions = document.querySelector('#app').__vue_app__.config.globalProperties.$pinia._s.get('sessions');
+        window.__clip = window.__clip || [];
+        for (const tab of sessions.tabs) {
+          const ws = sessions.runtimeOf(tab.sessionId)?.ws;
+          if (ws && !ws.__clipPatched) {
+            ws.__clipPatched = true;
+            const send = ws.sendClipboard.bind(ws);
+            ws.sendClipboard = (text) => {
+              window.__clip.push({ tab: tab.sessionId, text, at: performance.now() });
+              return send(text);
+            };
+          }
+        }
+        return sessions.tabs.map((tab) => tab.sessionId);
+      });
+    try {
+      await patch();
+      const sentCount = async () => app.eval(() => window.__clip.length);
 
-    // 远程 → 本地：服务端推来一条剪贴板消息
-    await app.eval(() => {
-      const sessions = document.querySelector('#app').__vue_app__.config.globalProperties.$pinia._s.get('sessions');
-      const tab = sessions.tabs[0];
-      sessions.runtimeOf(tab.sessionId).clipboard.handleServerMessage({ type: 'clipboard', text: '远程复制的文字-xyz' });
-    });
-    let clip = '';
-    for (let i = 0; i < 20 && clip !== '远程复制的文字-xyz'; i++) {
-      clip = await t.main.eval(`${E}.clipboard.readText()`);
-      if (clip !== '远程复制的文字-xyz') await new Promise((resolve) => setTimeout(resolve, 100));
+      // 本地 → 远程：像别的程序那样直接改系统剪贴板（不经过这个应用的输入）
+      let started = Date.now();
+      await t.main.eval(`${E}.clipboard.writeText('本地复制的文字-abc')`);
+      await app.waitFor(() => window.__clip.some((item) => item.text === '本地复制的文字-abc'), { timeout: 5000, interval: 50, label: '本地剪贴板里的新内容发给了远程' });
+      const took = Date.now() - started;
+      t.expect(took < 1500, `复制之后发往远程用了 ${took} ms（轮询间隔 0.4 秒，应在一秒半以内）`);
+      const sent = await sentCount();
+      await sleep(2000);
+      t.equal(await sentCount(), sent, '剪贴板内容没变就不会反复发送');
+
+      // 开着两个会话时，本机复制一次，两个远程都收到
+      await openSession(t, '会话-免密');
+      await patch();
+      const [firstTab, secondTab] = await app.eval(() => document.querySelector('#app').__vue_app__.config.globalProperties.$pinia._s.get('sessions').tabs.map((tab) => tab.sessionId));
+      started = Date.now();
+      await t.main.eval(`${E}.clipboard.writeText('第二个会话开着时复制的-def')`);
+      await app.waitFor(() => new Set(window.__clip.filter((item) => item.text === '第二个会话开着时复制的-def').map((item) => item.tab)).size >= 2, { timeout: 5000, interval: 50, label: '两个会话都收到了' });
+      const fanTook = Date.now() - started;
+      const receivers = await app.eval(() => window.__clip.filter((item) => item.text === '第二个会话开着时复制的-def').map((item) => item.tab));
+      t.equal(new Set(receivers).size, 2, '两个会话各收到一次');
+      t.equal(receivers.includes(firstTab) && receivers.includes(secondTab), true, '收到的正是这两个会话');
+      await app.eval(async () => {
+        const sessions = document.querySelector('#app').__vue_app__.config.globalProperties.$pinia._s.get('sessions');
+        const last = sessions.tabs.at(-1);
+        await sessions.closeTab(last.sessionId, false);
+      });
+      await sleep(300);
+
+      // 远程 → 本地：服务端推来一条剪贴板消息
+      await app.eval(() => {
+        const sessions = document.querySelector('#app').__vue_app__.config.globalProperties.$pinia._s.get('sessions');
+        const tab = sessions.tabs[0];
+        sessions.runtimeOf(tab.sessionId).clipboard.handleServerMessage({ type: 'clipboard', text: '远程复制的文字-xyz' });
+      });
+      let clip = '';
+      for (let i = 0; i < 30 && clip !== '远程复制的文字-xyz'; i++) {
+        clip = await t.main.eval(`${E}.clipboard.readText()`);
+        if (clip !== '远程复制的文字-xyz') await sleep(100);
+      }
+      t.equal(clip, '远程复制的文字-xyz', '远程剪贴板的内容写进了系统剪贴板');
+      await sleep(1500);
+      t.equal(await app.eval(() => window.__clip.some((item) => item.text === '远程复制的文字-xyz')), false, '来自远程的内容不会再被发回远程');
+
+      // 远程的内容变了之后，同一段本地文字再复制一次：还得再发一次（远程现在装的不是它）
+      const before = await sentCount();
+      await t.main.eval(`${E}.clipboard.writeText('本地复制的文字-abc')`);
+      await app.waitFor((count) => window.__clip.length > count, { timeout: 5000, interval: 50, label: '再次复制同一段文字会再发一次' }, before);
+      const again = await app.eval(() => window.__clip.at(-1).text);
+      t.equal(again, '本地复制的文字-abc', '再发的是刚复制的那段');
+      return `复制到发往远程 ${took} ms，两个会话 ${fanTook} ms`;
+    } finally {
+      await t.main.eval(`${E}.clipboard.writeText(${JSON.stringify(saved)})`).catch(() => undefined);
+      await app.eval(() => {
+        window.__clip = [];
+      }).catch(() => undefined);
     }
-    t.equal(clip, '远程复制的文字-xyz', '远程剪贴板的内容写进了系统剪贴板');
-    await new Promise((resolve) => setTimeout(resolve, 2500));
-    t.equal(await app.eval(() => window.__clip.includes('远程复制的文字-xyz')), false, '来自远程的内容不会再被发回远程');
-    return '双向都通';
   });
 
   await t.test('Cmd/Ctrl + K：从会话页回到连接中心并聚焦搜索框', async () => {

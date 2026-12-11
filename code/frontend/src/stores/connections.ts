@@ -3,6 +3,7 @@
  */
 import { defineStore } from 'pinia';
 import { computed, reactive, ref } from 'vue';
+import { HELPER_DEFAULT_PORT } from '@shared/protocol';
 import type { Connection, EnvType, Group, GroupInput, HostStatus, Template } from '@shared/protocol';
 import {
   createConnection,
@@ -236,6 +237,7 @@ export const useConnectionsStore = defineStore('connections', () => {
       note: c.note,
       keymapMode: c.keymapMode,
       keymap: (c.keymap ?? []).map((row) => ({ ...row })),
+      helperPort: c.helperPort ?? HELPER_DEFAULT_PORT,
     };
   }
 

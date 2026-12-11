@@ -1,7 +1,7 @@
 {
   "name": "OpenVNCForMe",
   "version": "0.2.0",
-  "sourceCommit": "497d742ebb4f9040778bdf109523c84dfa21ca2a",
+  "sourceCommit": "f40e522ef1dbb0de52031b8a9213a73cd81958e4",
   "platforms": {
     "macos": "macOS",
     "windows": "Windows",
@@ -16,36 +16,36 @@
       "platform": "helper",
       "arch": "arm64",
       "kind": "helper",
-      "size": 2388966,
-      "sha256": "a87cb594f26e8a14ebc9b8753045c3f0d88b0b939c56cef2f54df62a4ef63308",
-      "builtAt": "2026-12-11T14:32:18.502Z"
+      "size": 2390133,
+      "sha256": "3e9cb555facfca52535fd040f1ed2dbce796299def86df4a1274e72f3f7fc918",
+      "builtAt": "2026-12-11T15:33:16.801Z"
     },
     {
       "path": "helper/OpenVNCForMe-Helper-0.2.0-macos-x64.zip",
       "platform": "helper",
       "arch": "x64",
       "kind": "helper",
-      "size": 2624776,
-      "sha256": "e3c593631c3b44dd624f842b34c6427decd80c7b1753ba4bb6cb815b39292747",
-      "builtAt": "2026-12-11T14:32:18.802Z"
+      "size": 2626341,
+      "sha256": "efb06da0a1fcffe52c75a044b2914d801e45a92f1386db73abdd35a1a9b7a411",
+      "builtAt": "2026-12-11T15:33:17.063Z"
     },
     {
       "path": "helper/OpenVNCForMe-Helper-0.2.0-windows-arm64.zip",
       "platform": "helper",
       "arch": "arm64",
       "kind": "helper",
-      "size": 2368936,
-      "sha256": "98f6b1d730dc443dfeafaf5c773f183fb38c2d1cf4a303ea0a5a516089f141dd",
-      "builtAt": "2026-12-11T14:32:18.228Z"
+      "size": 2370258,
+      "sha256": "b2edf94f78adeb472004cb772682984f8cbfab978987098b76fa25fbec5f25b7",
+      "builtAt": "2026-12-11T15:33:16.454Z"
     },
     {
       "path": "helper/OpenVNCForMe-Helper-0.2.0-windows-x64.zip",
       "platform": "helper",
       "arch": "x64",
       "kind": "helper",
-      "size": 2679609,
-      "sha256": "e45999fe665edce2c6404bec26feede7d99e1989b18a731fdc79ab9e71465f19",
-      "builtAt": "2026-12-11T14:32:17.934Z"
+      "size": 2680948,
+      "sha256": "9925476d4ac809d3f041c8d3f628dddfdd4520a7bfd4631bc1ec48a583926542",
+      "builtAt": "2026-12-11T15:33:16.039Z"
     }
   ]
 }

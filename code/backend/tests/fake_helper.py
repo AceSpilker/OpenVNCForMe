@@ -1,10 +1,18 @@
 """测试用的假助手：按 code/helper/proto.go 的协议实现被控机那一半（TLS 1.3 + 帧），剪贴板在内存里。
 
 和真的助手（Go）是两份独立实现：后端对着它测，再对着真的助手做一项对接测试（test_clipshare.py 末尾）。
+
+也能当独立进程跑（端到端用例用它演被控机那一半）：
+
+    python -m tests.fake_helper --state-dir <目录>            监听随机端口，就绪后在标准输出打一行 {"type": "ready", "port": …}
+
+目录里有三样东西：cert.pem / key.pem（有了就接着用：「助手重启了」而不是「换了一个」）、
+control.json（写 {"simulate": [路径…]} 就是「被控机上有人复制了这些文件」）、report.json（它现在的样子，随用随读）。
 """
 
 from __future__ import annotations
 
+import argparse
 import asyncio
 import hashlib
 import json
@@ -14,7 +22,7 @@ import ssl
 import tempfile
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
@@ -80,16 +88,30 @@ def send(writer: asyncio.StreamWriter, message: dict[str, Any]) -> None:
 
 
 class FakeHelper:
-    def __init__(self, *, pin: str = "123456", name: str = "被控机", max_file: int = 1 << 20, max_batch: int = 2 << 20) -> None:
+    def __init__(
+        self,
+        *,
+        pin: str = "123456",
+        name: str = "被控机",
+        max_file: int = 1 << 20,
+        max_batch: int = 2 << 20,
+        cert_dir: Path | None = None,
+        inbox_dir: Path | None = None,
+    ) -> None:
         self.pin, self.name, self.max_file, self.max_batch = pin, name, max_file, max_batch
         self.clipboard: list[dict[str, Any]] = []  # 被控机剪贴板里现在的文件
         self.self_paths: list[str] = []  # 最近一次由 clip.set 放上去的
         self.tokens: dict[str, str] = {}  # 令牌 → 设备名
         self.requests: list[str] = []  # 收到的请求类型
-        self.inbox = Path(tempfile.mkdtemp(prefix="fake-helper-")) / "inbox"
+        self.on_change: Callable[[], None] | None = None  # 每处理完一个请求调一次
+        self.inbox = inbox_dir or Path(tempfile.mkdtemp(prefix="fake-helper-")) / "inbox"  # 收到的文件放这里
         self.wrong_hash = False  # 设为 True：发文件时故意报错的摘要
-        self.folder = Path(tempfile.mkdtemp(prefix="fake-helper-cert-"))
-        self.cert_path, self.key_path = make_cert(self.folder)
+        self.folder = cert_dir or Path(tempfile.mkdtemp(prefix="fake-helper-cert-"))
+        self.folder.mkdir(parents=True, exist_ok=True)
+        if (self.folder / "cert.pem").exists() and (self.folder / "key.pem").exists():
+            self.cert_path, self.key_path = self.folder / "cert.pem", self.folder / "key.pem"  # 还用上次的证书
+        else:
+            self.cert_path, self.key_path = make_cert(self.folder)
         self.server: asyncio.AbstractServer | None = None
         self.port = 0
         self._writers: set[asyncio.StreamWriter] = set()
@@ -132,6 +154,7 @@ class FakeHelper:
         try:
             kind, payload = await read_frame(reader)
             first = json.loads(payload)
+            token = ""  # 这条连接用的令牌（配对时是新签发的那个；忘记配对时要作废它）
             if first.get("type") == "pair":
                 if str(first.get("pin")) != self.pin:
                     send(writer, {"type": "error", "code": "bad_pin", "message": "配对码不对"})
@@ -145,6 +168,7 @@ class FakeHelper:
                     send(writer, {"type": "error", "code": "unauthorized", "message": "没有配对过"})
                     await writer.drain()
                     return
+                token = str(first.get("token"))
             else:
                 send(writer, {"type": "error", "code": "bad_request", "message": "先认证"})
                 await writer.drain()
@@ -155,6 +179,8 @@ class FakeHelper:
                 {"type": "welcome", "name": self.name, "limits": {"maxFile": self.max_file, "maxBatch": self.max_batch}, "files": public(self.clipboard)},
             )
             await writer.drain()
+            if self.on_change is not None:
+                self.on_change()  # 刚配对完 / 刚连上：现状变了
             current: dict[str, Any] | None = None
             received: dict[str, str] = {}  # 这一批收到的：相对名字 → 磁盘路径
             folders: dict[str, str] = {}  # 这一批收到的顶层文件夹：名字 → 磁盘路径
@@ -238,9 +264,16 @@ class FakeHelper:
                             batch_bytes += current["size"]
                             send(writer, {"type": "xfer.ok", "id": message.get("id")})
                         current = None
+                elif kind_of == "unpair":
+                    self.tokens.pop(token, None)  # 这个令牌从此作废，回完就断开
+                    send(writer, {"type": "done", "id": message.get("id")})
                 else:
                     send(writer, {"type": "error", "id": message.get("id"), "code": "bad_request", "message": "不认识"})
                 await writer.drain()
+                if self.on_change is not None:
+                    self.on_change()
+                if kind_of == "unpair":
+                    break
         except (asyncio.IncompleteReadError, ConnectionError, ssl.SSLError, ValueError, KeyError):
             pass
         finally:
@@ -261,5 +294,63 @@ class FakeHelper:
         await writer.drain()
 
 
+async def standalone(state_dir: str, port: int = 0) -> None:
+    """当独立进程跑：证书、令牌、控制文件、现状文件都放在 state_dir 里（真的助手是 openvnc-helper.state 文件夹）。
+    令牌和证书落盘，所以进程重启之后还是「同一个助手」；把 cert.pem 删掉再启动就是「换了一个」。"""
+    folder = Path(state_dir)
+    folder.mkdir(parents=True, exist_ok=True)
+    control, report = folder / "control.json", folder / "report.json"
+    tokens_file = folder / "tokens.json"
+    helper = FakeHelper(cert_dir=folder, inbox_dir=folder / "inbox")
+    if tokens_file.exists():
+        helper.tokens = json.loads(tokens_file.read_text(encoding="utf-8"))
+
+    def write_report() -> None:
+        if helper.tokens:
+            tokens_file.write_text(json.dumps(helper.tokens), encoding="utf-8")
+        # 收到的文件都在 inbox/batch 下面；键是相对它的路径（文件夹里的带着相对路径）
+        batch = helper.inbox / "batch"
+        received = sorted(str(item.relative_to(batch)) for item in batch.rglob("*") if item.is_file()) if batch.exists() else []
+        data = {
+            "code": helper.code(),
+            "requests": list(helper.requests),
+            "clipboard": public(helper.clipboard),
+            "inbox": {name: str(batch / name) for name in received if not name.endswith(".part")},
+            "tokens": len(helper.tokens),
+        }
+        report.with_suffix(".tmp").write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+        os.replace(report.with_suffix(".tmp"), report)
+
+    helper.on_change = write_report
+    await helper.start(port)
+    write_report()
+    print(json.dumps({"type": "ready", "port": helper.port}), flush=True)
+    seen = None
+    while True:
+        await asyncio.sleep(0.05)
+        try:
+            raw = control.read_text(encoding="utf-8")
+        except OSError:
+            raw = ""  # 还没有控制文件：被控机剪贴板里没有文件
+        if raw == seen:
+            continue
+        seen = raw
+        try:
+            command = json.loads(raw) if raw.strip() else {}
+        except ValueError:
+            continue  # 用例正在写这个文件，读到半截：下一轮再读
+        paths = command.get("simulate")
+        helper.simulate(None if paths is None else [str(item) for item in paths])
+        write_report()
+
+
 def name_of(final: Path, root: Path) -> str:
     return str(final.relative_to(root)).replace(os.sep, "/")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description="测试用的假助手（被控机那一半），当独立进程跑")
+    parser.add_argument("--state-dir", required=True, help="证书、令牌、control.json、report.json 都放在这里")
+    parser.add_argument("--port", type=int, default=0, help="监听的端口，默认随便挑一个")
+    options = parser.parse_args()
+    asyncio.run(standalone(options.state_dir, options.port))

@@ -373,6 +373,60 @@ func TestServeRoundTrip(t *testing.T) {
 	}
 }
 
+func TestServeUnpair(t *testing.T) {
+	clip := newFakeClipboard()
+	s, addr, code := startServe(t, clip, nil)
+	token := dialHelper(t, addr).pair(code)
+
+	// 同一个令牌可以同时有两条连接（重连的时候旧的那条可能还没断）
+	if msg := dialHelper(t, addr).hello(token); msg.Type != "welcome" {
+		t.Fatalf("凭令牌应该能连上：%+v", msg)
+	}
+
+	// 忘记配对：回 done、断开连接，令牌从此作废
+	c := dialHelper(t, addr)
+	if msg := c.hello(token); msg.Type != "welcome" {
+		t.Fatalf("凭令牌应该能连上：%+v", msg)
+	}
+	c.send(Msg{Type: "unpair", Id: 40})
+	if msg := c.expect("done", "error"); msg.Type != "done" || msg.Id != 40 {
+		t.Fatalf("忘记配对没办成：%+v", msg)
+	}
+	c.expectClosed()
+	if s.state.DeviceCount() != 0 {
+		t.Fatal("忘记配对之后不该还记着这台设备")
+	}
+	if msg := dialHelper(t, addr).hello(token); msg.Type != "error" || msg.Code != errUnauthorized {
+		t.Errorf("作废的令牌不该再连上：%+v", msg)
+	}
+	again, err := openState(s.state.Dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again.DeviceCount() != 0 {
+		t.Fatal("忘记配对之后重启，设备不应该还在")
+	}
+}
+
+func TestServeUnpairRightAfterPairing(t *testing.T) {
+	// 配对和忘记配对发生在同一条连接上（界面里刚配对完就点「忘记配对」就是这样）：作废的得是刚签发的那个令牌
+	clip := newFakeClipboard()
+	s, addr, code := startServe(t, clip, nil)
+	c := dialHelper(t, addr)
+	token := c.pair(code)
+	c.send(Msg{Type: "unpair"})
+	if msg := c.expect("done", "error"); msg.Type != "done" {
+		t.Fatalf("忘记配对没办成：%+v", msg)
+	}
+	c.expectClosed()
+	if _, ok := s.state.LookupDevice(token); ok {
+		t.Fatal("刚签发的令牌应该被作废")
+	}
+	if msg := dialHelper(t, addr).hello(token); msg.Type != "error" || msg.Code != errUnauthorized {
+		t.Errorf("作废的令牌不该再连上：%+v", msg)
+	}
+}
+
 func TestServeLimitsAndBrokenTransfers(t *testing.T) {
 	clip := newFakeClipboard()
 	s, addr, code := startServe(t, clip, nil)

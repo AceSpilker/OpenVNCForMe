@@ -65,6 +65,16 @@ export interface Connection {
   keymapMode: 'global' | 'custom' | 'native';
   /** keymapMode 为 custom 时使用的映射表 */
   keymap: KeymapRow[];
+  /**
+   * 远程助手（文件剪贴板）在那台电脑上的端口，默认 15900。
+   * 助手运行在被控机上（code/helper，Go），让文件能像文字一样跨系统复制粘贴。
+   */
+  helperPort?: number;
+  /**
+   * 配对之后记下的助手证书指纹（配对码的前 16 位），每次连接都核对它；空表示还没配对。
+   * 配对令牌不在数据库里，存在 SecureStore（键名见 secretKeys）。
+   */
+  helperFingerprint?: string;
   lastConnected: string | null;
   createdAt: string;
   updatedAt: string;
@@ -72,14 +82,22 @@ export interface Connection {
 
 export type ConnectionInput = Omit<Connection, 'id' | 'lastConnected' | 'createdAt' | 'updatedAt'>;
 
+/** 助手的默认端口（和 code/release.config.jsonc 里 helper.defaultPort 一致） */
+export const HELPER_DEFAULT_PORT = 15900;
+
 /**
  * 密钥永不进入 Connection 与数据库。渲染进程通过 SecureStore（Electron safeStorage，
  * Web 模式为内存）存取，键名约定：
  *   conn:<id>:password      VNC / ARD 密码
  *   conn:<id>:ssh           SSH 密码或私钥口令
+ *   conn:<id>:helper        和那台电脑上的远程助手配对之后拿到的设备令牌
  */
 export function secretKeys(connectionId: number) {
-  return { password: `conn:${connectionId}:password`, ssh: `conn:${connectionId}:ssh` };
+  return {
+    password: `conn:${connectionId}:password`,
+    ssh: `conn:${connectionId}:ssh`,
+    helper: `conn:${connectionId}:helper`,
+  };
 }
 
 export interface Group {
@@ -430,6 +448,51 @@ export interface WsClosed {
   type: 'closed';
   reason: string;
 }
+
+/** 剪贴板里的一个文件或文件夹（对方的本机路径不出对方的电脑，所以这里没有路径） */
+export interface ClipFile {
+  name: string;
+  /** 对方指代它的标识；要这个文件时带上 */
+  ref?: string;
+  /** 字节数；-1 表示文件已经不在那台电脑的磁盘上了 */
+  size: number;
+  dir?: boolean;
+  mtime?: number;
+}
+/** 文件剪贴板的状态：
+ *  unavailable 这个安装包里没有助手 / unpaired 还没配对 / needToken 配对过、等界面把令牌交上来 /
+ *  connecting 连接中 / paired 已连接 / error 连不上（reason 里是原因） */
+export type ClipState = 'idle' | 'unavailable' | 'unpaired' | 'needToken' | 'connecting' | 'paired' | 'error';
+export interface WsHelper {
+  type: 'helper';
+  state: ClipState;
+  /** state 为 error 时给用户看的原因 */
+  reason: string;
+  /** 最近一次传送没传成的原因（连接没断）；空表示没问题 */
+  notice: string;
+  /** 对方那台电脑的名字 */
+  device: string;
+  limits: { maxFile: number; maxBatch: number };
+  /** 对方剪贴板里现在的文件 */
+  files: ClipFile[];
+  canSend: boolean;
+  canRecv: boolean;
+  /** 本机的桥接进程起来了吗（没起来的话本机的剪贴板读写不了） */
+  bridgeReady: boolean;
+  /** 只在配对成功的那一条消息里出现：设备令牌，界面把它存进 SecureStore，之后每次开会话再交给后端 */
+  token?: string;
+}
+export interface WsHelperProgress {
+  type: 'helperProgress';
+  /** true 表示这一轮传送结束了（不管成没成） */
+  done: boolean;
+  direction?: 'send' | 'recv';
+  name?: string;
+  transferred?: number;
+  total?: number;
+  index?: number;
+  count?: number;
+}
 export type ServerMessage =
   | WsReady
   | WsFrameInfo
@@ -439,7 +502,9 @@ export type ServerMessage =
   | WsBell
   | WsPong
   | WsError
-  | WsClosed;
+  | WsClosed
+  | WsHelper
+  | WsHelperProgress;
 
 export const FRAME_MAGIC = 'OVF2';
 /** 旧版帧的魔数（0.1.x 的后端），布局和现在一样 */

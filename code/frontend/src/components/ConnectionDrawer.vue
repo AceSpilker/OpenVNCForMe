@@ -7,7 +7,7 @@ import { computed, reactive, ref, watch } from 'vue';
 import { ElMessage } from 'element-plus';
 import { ElMessageBox } from 'element-plus';
 import type { AuthType, Connection, EncodingPref, EnvType, KeymapRow, OsType } from '@shared/protocol';
-import { secretKeys } from '@shared/protocol';
+import { HELPER_DEFAULT_PORT, secretKeys } from '@shared/protocol';
 import { ApiError, connectTest, createTemplate, type ConnectTestResult } from '@/api/rest';
 import {
   AUTH_OPTIONS as authOptions,
@@ -53,6 +53,8 @@ interface FormModel {
   /** global 跟随全局设置；custom 用本连接的映射表；native 原样发送 */
   keymapMode: Connection['keymapMode'];
   keymap: KeymapRow[];
+  /** 那台电脑上远程助手（文件剪贴板）的端口 */
+  helperPort: number;
 }
 
 function blankForm(): FormModel {
@@ -82,6 +84,7 @@ function blankForm(): FormModel {
     trustedFingerprint: '',
     keymapMode: 'global',
     keymap: [],
+    helperPort: HELPER_DEFAULT_PORT,
   };
 }
 
@@ -133,6 +136,7 @@ function fillFromConnection(conn: Connection): void {
   form.trustedFingerprint = conn.trustedFingerprint;
   form.keymapMode = conn.keymapMode ?? 'global';
   form.keymap = (conn.keymap ?? []).map((row) => ({ ...row }));
+  form.helperPort = conn.helperPort ?? HELPER_DEFAULT_PORT;
   form.password = '';
   form.sshPassword = '';
   form.hasStoredPassword = false;
@@ -164,6 +168,8 @@ function validate(): string | null {
     if (!form.sshHost.trim()) return '请输入 SSH 跳板地址';
     if (!Number.isInteger(form.sshPort) || form.sshPort < 1 || form.sshPort > 65535) return 'SSH 端口范围 1-65535';
   }
+  // 助手端口不看有没有开 SSH 隧道：文件剪贴板在直连的主机上也能用
+  if (!Number.isInteger(form.helperPort) || form.helperPort < 1 || form.helperPort > 65535) return '助手端口范围 1-65535';
   return null;
 }
 
@@ -197,6 +203,7 @@ async function save(): Promise<void> {
       note: form.note,
       keymapMode: form.keymapMode,
       keymap: form.keymapMode === 'custom' ? form.keymap : [],
+      helperPort: form.helperPort,
     };
     let connectionId: number;
     let justCreated = false;
@@ -403,6 +410,10 @@ async function saveAsTemplate(): Promise<void> {
               <el-button size="small" text type="danger" @click="clearSshSecret">清除已保存的 SSH 密码</el-button>
             </el-form-item>
           </template>
+          <el-form-item label="助手端口">
+            <el-input-number v-model="form.helperPort" :min="1" :max="65535" controls-position="right" />
+            <div class="muted" style="font-size: 12px">那台电脑上「OpenVNCForMe 助手」（文件剪贴板）的端口，默认 {{ HELPER_DEFAULT_PORT }}</div>
+          </el-form-item>
         </el-form>
       </el-tab-pane>
 

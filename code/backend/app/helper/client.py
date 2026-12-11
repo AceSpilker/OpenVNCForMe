@@ -270,6 +270,10 @@ class HelperClient:
         self.limits = {"maxFile": int(limits.get("maxFile") or 0), "maxBatch": int(limits.get("maxBatch") or 0)}
         self.files = list(welcome.get("files") or [])
 
+    async def unpair(self) -> None:
+        """告诉助手「忘记这台设备」：这个令牌从此作废。助手回完就断开连接。"""
+        await self._call("unpair", "done", timeout=10.0)
+
     async def clip_get(self) -> list[dict[str, Any]]:
         """被控机剪贴板里现在的文件"""
         return list((await self._call("clip.get", "clip")).get("files") or [])

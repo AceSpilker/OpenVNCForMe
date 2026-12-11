@@ -159,6 +159,24 @@ func (s *State) LookupDevice(token string) (Device, bool) {
 	return dev, ok
 }
 
+// RevokeToken 「忘记配对」：这台设备之后凭这个令牌连不上了。令牌本来就不认识时返回 false
+func (s *State) RevokeToken(token string) (bool, error) {
+	sum := sha256.Sum256([]byte(token))
+	key := hex.EncodeToString(sum[:])
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	device, known := s.devices[key]
+	if !known {
+		return false, nil
+	}
+	delete(s.devices, key)
+	if err := saveDevices(s.Dir, s.devices); err != nil {
+		s.devices[key] = device
+		return false, err
+	}
+	return true, nil
+}
+
 func (s *State) DeviceCount() int {
 	s.mu.Lock()
 	defer s.mu.Unlock()

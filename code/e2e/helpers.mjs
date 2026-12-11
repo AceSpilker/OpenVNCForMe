@@ -3,9 +3,17 @@
  */
 import os from 'node:os';
 import path from 'node:path';
-import { reservePort, scaled } from './lib.mjs';
+import { CODE_ROOT, reservePort, scaled } from './lib.mjs';
 
 export const E2E_TMP = path.join(os.tmpdir(), 'openvnc-e2e');
+/**
+ * 端到端里「本机的系统剪贴板」是假的：应用的后端连的是 backend/tests/fake_bridge.py（run.mjs 启动应用时用
+ * OPENVNC_HELPER 指定），它把剪贴板里的文件列表放在这个状态文件里，用例直接读写（见 cases/58-file-clipboard.mjs）。
+ */
+export const FAKE_BRIDGE = {
+  binary: path.join(CODE_ROOT, 'backend', 'tests', 'fake_bridge.py'),
+  state: path.join(E2E_TMP, 'fake-bridge-state.json'),
+};
 /** Electron 用户数据目录里的密钥库文件（密文） */
 export const SECRETS_FILE = path.join(E2E_TMP, 'userdata', 'secrets.json');
 

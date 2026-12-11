@@ -9,6 +9,8 @@ import { defineStore } from 'pinia';
 import { reactive, ref, watch } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import type {
+  ClipFile,
+  ClipState,
   Connection,
   ConnectionInput,
   EnvType,
@@ -16,6 +18,7 @@ import type {
   QualityLevel,
   ServerMessage,
   SessionOpenRequest,
+  WsHelper,
 } from '@shared/protocol';
 import { secretKeys } from '@shared/protocol';
 import { ApiError, closeSession, openSession } from '@/api/rest';
@@ -24,7 +27,7 @@ import { SessionWsClient, type ParsedFrame } from '@/api/sessionWs';
 import { RfbCanvas, type ScaleMode } from '@/vnc/RfbCanvas';
 import { ClipboardSync } from '@/vnc/clipboard';
 import { createKeymapConfig, type KeymapConfig } from '@/vnc/keymap';
-import { secureGet, secureSet } from '@/services/secureStore';
+import { secureDelete, secureGet, secureSet } from '@/services/secureStore';
 import { useConnectionsStore } from './connections';
 import { useSettingsStore } from './settings';
 import { useUiStore } from './ui';
@@ -64,6 +67,48 @@ export interface SessionSummary {
 
 export type SessionStatus = 'connecting' | 'connected' | 'reconnecting' | 'error' | 'closed';
 
+/** 一轮文件传送的进度（方向：send 本机 → 对方，recv 对方 → 本机） */
+export interface ClipProgress {
+  direction: 'send' | 'recv';
+  name: string;
+  transferred: number;
+  total: number;
+  index: number;
+  count: number;
+}
+
+/** 这个会话的文件剪贴板（到对方电脑上远程助手的链路）。后端在会话接上后告诉界面状态，之后有变化再告诉 */
+export interface ClipTabState {
+  state: ClipState;
+  /** state 为 error 时给用户看的原因 */
+  reason: string;
+  /** 最近一次传送没传成的原因；空表示没问题 */
+  notice: string;
+  device: string;
+  limits: { maxFile: number; maxBatch: number };
+  /** 对方剪贴板里现在的文件 */
+  files: ClipFile[];
+  canSend: boolean;
+  canRecv: boolean;
+  bridgeReady: boolean;
+  progress: ClipProgress | null;
+}
+
+function emptyClip(): ClipTabState {
+  return {
+    state: 'idle',
+    reason: '',
+    notice: '',
+    device: '',
+    limits: { maxFile: 0, maxBatch: 0 },
+    files: [],
+    canSend: true,
+    canRecv: true,
+    bridgeReady: false,
+    progress: null,
+  };
+}
+
 export interface SessionTab {
   sessionId: string;
   connectionId: number | null;
@@ -90,6 +135,8 @@ export interface SessionTab {
   followResize: boolean;
   /** 这台主机的 SSH 登录信息（文件传输用）：走隧道时是跳板机，否则是主机本身 */
   ssh: SshTarget | null;
+  /** 文件剪贴板的状态（没保存的临时连接没有这个功能，一直是 idle） */
+  clip: ClipTabState;
   stats: SessionStats;
   /** 前端本秒渲染帧计数（由统计定时器折算进 stats.frontFps） */
   frontFrameCount: number;
@@ -340,11 +387,92 @@ export const useSessionsStore = defineStore('sessions', () => {
         if (tab.status === 'connected' || tab.status === 'connecting') void handleDisconnect(tab);
         break;
       }
+      case 'helper': {
+        applyClipState(tab, msg);
+        break;
+      }
+      case 'helperProgress': {
+        const current = tab.clip.progress;
+        tab.clip.progress = msg.done
+          ? null
+          : {
+              direction: msg.direction ?? current?.direction ?? 'send',
+              name: msg.name ?? current?.name ?? '',
+              transferred: msg.transferred ?? 0,
+              total: msg.total ?? current?.total ?? 0,
+              index: msg.index ?? current?.index ?? 0,
+              count: msg.count ?? current?.count ?? 0,
+            };
+        break;
+      }
       case 'bell':
         break;
       default:
         break;
     }
+  }
+
+  function applyClipState(tab: SessionTab, msg: WsHelper): void {
+    const clip = tab.clip;
+    clip.state = msg.state;
+    clip.reason = msg.reason;
+    clip.notice = msg.notice;
+    clip.device = msg.device;
+    clip.limits = msg.limits;
+    clip.files = msg.files;
+    clip.canSend = msg.canSend;
+    clip.canRecv = msg.canRecv;
+    clip.bridgeReady = msg.bridgeReady;
+    if (tab.connectionId === null) return;
+    const key = secretKeys(tab.connectionId).helper;
+    if (msg.token) {
+      // 刚配对成功：令牌只在这一条消息里出现一次。存进系统密钥库，之后每次开会话再交给后端
+      void secureSet(key, msg.token);
+      void useConnectionsStore().refreshAfterConnect(tab.connectionId); // 连接上记下的助手指纹变了
+    } else if (msg.state === 'needToken') {
+      // 配对过：把存着的令牌交上去。这一步在后台悄悄完成，用户不用管
+      void secureGet(key).then((token) => {
+        if (token && tab.clip.state === 'needToken') runtimeOf(tab.sessionId)?.ws.sendHelper({ type: 'helper.attach', token });
+      });
+    }
+  }
+
+  /* ---------- 文件剪贴板（远程助手） ---------- */
+
+  /** 第一次配对：code 是被控机窗口里显示的配对码 */
+  function clipPair(sessionId: string, code: string): void {
+    runtimeOf(sessionId)?.ws.sendHelper({ type: 'helper.pair', code });
+  }
+
+  /** 连不上之后再试一次：用存着的令牌重新连 */
+  async function clipRetry(sessionId: string): Promise<void> {
+    const tab = tabBySession(sessionId);
+    if (!tab || tab.connectionId === null) return;
+    const token = await secureGet(secretKeys(tab.connectionId).helper);
+    if (token) runtimeOf(sessionId)?.ws.sendHelper({ type: 'helper.attach', token });
+  }
+
+  /** 忘记配对：那台电脑也不再认这台设备（后端去通知它），之后要重新输入配对码才能再用 */
+  async function clipForget(sessionId: string): Promise<void> {
+    const tab = tabBySession(sessionId);
+    if (!tab || tab.connectionId === null) return;
+    await secureDelete(secretKeys(tab.connectionId).helper); // 本机存的令牌一并清掉
+    runtimeOf(sessionId)?.ws.sendHelper({ type: 'helper.forget' });
+  }
+
+  /** 重新读对方剪贴板里的文件 */
+  function clipRefresh(sessionId: string): void {
+    runtimeOf(sessionId)?.ws.sendHelper({ type: 'helper.refresh' });
+  }
+
+  /** 把本机剪贴板里现在的文件再传一次（不点的话只在内容变了的时候自动传） */
+  function clipPush(sessionId: string): void {
+    runtimeOf(sessionId)?.ws.sendHelper({ type: 'helper.push' });
+  }
+
+  /** 把对方剪贴板里的文件取到本机并放上剪贴板；给了 refs 就只取这几个 */
+  function clipPull(sessionId: string, refs?: string[]): void {
+    runtimeOf(sessionId)?.ws.sendHelper({ type: 'helper.pull', refs });
   }
 
   function attachWs(tab: SessionTab, sessionId: string): SessionWsClient {
@@ -491,6 +619,7 @@ export const useSessionsStore = defineStore('sessions', () => {
       // 帧率是上一段连接的数字，清掉：新连接出画面之前不该显示旧值
       tab.frontFrameCount = 0;
       tab.stats.frontFps = 0;
+      tab.clip = emptyClip(); // 到助手的连接随旧会话一起没了：新会话接上后后端会重新告诉状态
       const rt = createRuntime(tab, resp.sessionId);
       rt.canvas.setScaleMode(tab.scale);
       rt.canvas.resize(tab.width || PLACEHOLDER_WIDTH, tab.height || PLACEHOLDER_HEIGHT);
@@ -644,6 +773,7 @@ export const useSessionsStore = defineStore('sessions', () => {
       firstFrameAt: 0,
       followResize: false,
       ssh: sshTargetOf(connection),
+      clip: emptyClip(),
       stats: { fps: 0, frontFps: 0, rttMs: 0, frameMs: 0, kbps: 0, encoding: '' },
       frontFrameCount: 0,
       reconnectAttempt: 0,
@@ -929,6 +1059,12 @@ export const useSessionsStore = defineStore('sessions', () => {
     toggleReadOnly,
     sendResize,
     markRecording,
+    clipPair,
+    clipRetry,
+    clipForget,
+    clipRefresh,
+    clipPush,
+    clipPull,
     closeTab,
     reconnectTab,
     retrySession,

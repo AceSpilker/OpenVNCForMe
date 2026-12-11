@@ -291,6 +291,24 @@ func TestState(t *testing.T) {
 	if s.DeviceCount() != 1 {
 		t.Fatal("设备数不对")
 	}
+	// 忘记配对：令牌作废，重启之后也还是作废
+	known, err := s.RevokeToken(token)
+	if err != nil || !known {
+		t.Fatalf("忘记配对失败：%v（known=%v）", err, known)
+	}
+	if _, ok := s.LookupDevice(token); ok {
+		t.Fatal("忘记配对之后令牌不该再被认")
+	}
+	if known, err := s.RevokeToken("没登记过的令牌"); err != nil || known {
+		t.Fatalf("作废一个不认识的令牌应该安静地返回 false：%v（known=%v）", err, known)
+	}
+	third, err := openState(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if third.DeviceCount() != 0 {
+		t.Fatal("忘记配对之后重启，设备不应该还在")
+	}
 }
 
 func TestCleanInbox(t *testing.T) {

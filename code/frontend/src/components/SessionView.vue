@@ -1,7 +1,7 @@
 <script setup lang="ts">
 /**
  * 远程会话视图：画布挂载与输入捕获、悬浮工具栏（画质 / 缩放 / 只读 / 组合键 /
- * 宏 / 发送中文文本（备用）/ 截图 / 录屏 / 画笔标注 / 性能面板 / 全屏 / 文件传输 / 断开）、
+ * 宏 / 发送中文文本（备用）/ 文件剪贴板 / 截图 / 录屏 / 画笔标注 / 性能面板 / 全屏 / 文件传输 / 断开）、
  * 生产环境提示条、自动重连横幅、底部 HUD。
  *
  * 全屏：窗口全屏且停在这个会话上时是「沉浸全屏」，标题栏、标签栏由 App.vue 收起，
@@ -12,6 +12,7 @@
  */
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
+import ClipSharePill from '@/components/ClipSharePill.vue';
 import {
   Aim,
   ArrowDown,
@@ -780,6 +781,9 @@ function copyHud(): void {
             <el-button size="small" type="primary" :loading="imeSending" :disabled="!imeText" @click="sendImeText">逐字符发送</el-button>
           </div>
         </el-popover>
+
+        <!-- 文件剪贴板：和被控机上的助手配对之后，文件像文字一样跨系统复制粘贴。没保存的临时连接没有这个功能 -->
+        <ClipSharePill v-if="tab.connectionId !== null" :session-id="props.sessionId" />
 
         <span class="fb-item" style="cursor: pointer" title="保存为 PNG（主机名_时间戳）" @click="screenshot">
           <el-icon><Camera /></el-icon> 截图

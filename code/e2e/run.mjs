@@ -34,6 +34,7 @@ import {
   startPython,
   stopProcess,
 } from './lib.mjs';
+import { FAKE_BRIDGE } from './helpers.mjs';
 
 const TMP = path.join(os.tmpdir(), 'openvnc-e2e');
 const DATA_DIR = path.join(CODE_ROOT, 'backend', '.data');
@@ -266,6 +267,10 @@ async function startApp() {
   // 测试窗口只开在副屏上（主屏幕有人在工作）。只有一块屏幕的环境（比如 CI）要用 E2E_DISPLAY=primary 明确放开
   const display = process.env.E2E_DISPLAY ?? 'secondary';
   const env = { OPENVNC_DISPLAY: display };
+  // 文件剪贴板两头都用假的，不碰这台机器真实的系统剪贴板：本机这一半换成 fake_bridge.py，从空剪贴板开始
+  env.OPENVNC_HELPER = FAKE_BRIDGE.binary;
+  env.OPENVNC_FAKE_BRIDGE_STATE = FAKE_BRIDGE.state;
+  fs.writeFileSync(FAKE_BRIDGE.state, JSON.stringify({ files: [], seq: 0, self: [] }));
   if (useEngine && fs.existsSync(ENGINE)) env.OPENVNC_ENGINE = ENGINE;
   console.log(`[e2e] 后端：${useEngine ? (env.OPENVNC_ENGINE ? '打包引擎' : '没有打包引擎，回退到 Python') : '开发虚拟环境里的 Python'}；窗口：${display === 'secondary' ? '副屏' : display}`);
   if (SLOW > 1.05) console.log(`[e2e] 机器繁忙：等待时间放宽到 ${SLOW.toFixed(1)} 倍`);

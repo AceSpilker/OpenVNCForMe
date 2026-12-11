@@ -206,6 +206,11 @@ export class SessionWsClient {
     this.sendBinary(buf);
   }
 
+  /** 文件剪贴板的请求（helper.*，见 shared/protocol.ts 里 ClipShare 一节的注释） */
+  sendHelper(message: Record<string, unknown>): void {
+    this.sendText(message);
+  }
+
   /** 0x03 帧确认 [u8 0x03][u16 frameId]（渲染完成后回执）。后端等回执到了才发下一帧，必须每帧都回 */
   sendFrameAck(frameId: number): void {
     const buf = new Uint8Array(3);

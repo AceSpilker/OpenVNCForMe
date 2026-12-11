@@ -58,6 +58,10 @@ class Bridge:
     def clipboard(self) -> list[str]:
         return [item["path"] for item in bridge_load(str(self.path))["files"]]
 
+    def seq(self) -> int:
+        """剪贴板的版本号：每被放上一次文件加一（「取到本机」真的取完了看它）"""
+        return int(bridge_load(str(self.path)).get("seq") or 0)
+
 
 @pytest.fixture()
 def bridge(tmp_path, monkeypatch):
@@ -104,9 +108,11 @@ def write(path: Path, data: bytes) -> Path:
     return path
 
 
-async def open_clip(client: httpx.AsyncClient, server: LiveServer, vnc: FakeVnc, helper_port: int) -> tuple[dict, dict, object]:
-    """建连接（助手端口指向假助手）、开会话、接上它的 WebSocket"""
-    host = await create(client, host="127.0.0.1", port=vnc.port, helperPort=helper_port)
+async def open_clip(
+    client: httpx.AsyncClient, server: LiveServer, vnc: FakeVnc, helper_port: int, fingerprint: str = ""
+) -> tuple[dict, dict, object]:
+    """建连接（助手端口指向假助手；fingerprint 给了就是「以前配对过」）、开会话、接上它的 WebSocket"""
+    host = await create(client, host="127.0.0.1", port=vnc.port, helperPort=helper_port, helperFingerprint=fingerprint)
     response = await client.post("/api/sessions", json={"connectionId": host["id"]})
     assert response.status_code == 201, response.text
     info = response.json()
@@ -348,6 +354,117 @@ async def test_clipshare_forget(tmp_path, server, client, helper, bridge):
             await ws.close()
 
 
+async def test_clipshare_push_refreshes_remote_list(tmp_path, server, client, helper, bridge):
+    """本机的文件传过去之后，那台电脑的剪贴板里就是这些文件：清单要跟着换，「取到本机」才不会去要已经不在那边的旧文件"""
+    far = write(tmp_path / "远端.txt", b"far")
+    mine = write(tmp_path / "本机.txt", b"mine")
+
+    async def wait_files(ws, names):  # noqa: ANN001
+        async with asyncio.timeout(10):
+            while True:
+                data = await ws.recv()
+                if isinstance(data, str):
+                    message = json.loads(data)
+                    if message.get("type") == "helper" and message.get("state") == "paired" and [item["name"] for item in message.get("files") or []] == names:
+                        return message
+
+    async with FakeVnc() as vnc:
+        vnc.queue([(C.ENCODING_RAW, (0, 0, 64, 48), H.bgrx(solid((1, 2, 3), 64, 48)))])
+        host, info, ws = await open_clip(client, server, vnc, helper.port)
+        try:
+            await pair(ws, helper.code())
+            helper.simulate([str(far)])
+            assert [item["name"] for item in (await wait_files(ws, ["远端.txt"]))["files"]] == ["远端.txt"]
+            await wait_until(lambda: [Path(path).name for path in bridge.clipboard()] == ["远端.txt"])
+
+            bridge.copy(mine)
+            pushed = await wait_files(ws, ["本机.txt"])
+            assert pushed["notice"] == "" and pushed["files"][0]["ref"], "清单换成那台电脑剪贴板里现在的文件（带着取文件用的编号）"
+            await helper_messages(ws, 0.5)
+
+            # 「取到本机」：要的是现在的文件，不再是已经不在那边的「远端.txt」
+            await send(ws, type="helper.pull")
+            await wait_until(lambda: [Path(path).name for path in bridge.clipboard()] == ["本机.txt"])
+            assert Path(bridge.clipboard()[0]).read_bytes() == b"mine"
+            final = [message for message in await helper_messages(ws, 0.5) if message.get("type") == "helper"]
+            assert all(message["state"] == "paired" and message["notice"] == "" for message in final), final
+        finally:
+            await ws.close()
+
+
+async def test_clipshare_forget_revokes_token_on_helper(tmp_path, server, client, helper, bridge):
+    """忘记配对在两头都生效：助手那边作废令牌，本机这边清掉指纹，旧令牌从此连不上"""
+    async with FakeVnc() as vnc:
+        vnc.queue([(C.ENCODING_RAW, (0, 0, 64, 48), H.bgrx(solid((1, 2, 3), 64, 48)))])
+        host, info, ws = await open_clip(client, server, vnc, helper.port)
+        try:
+            token = (await pair(ws, helper.code()))["token"]
+            assert list(helper.tokens) == [token]
+            await send(ws, type="helper.forget")
+            forgot = await wait_state(ws, "unpaired")
+            assert helper.tokens == {}, "忘记配对之后，那台电脑不该再认这个令牌"
+            assert "unpair" in helper.requests
+            assert forgot["notice"] == "", "通知到了那台电脑，不该留下「那边还记着」的提醒"
+            assert "那台电脑上也已作废" in [entry["detail"] for entry in await audit(client, "security") if "忘记" in entry["detail"]][-1]
+            assert (await client.get(f"/api/connections/{host['id']}")).json()["helperFingerprint"] == ""
+            # 旧令牌从此连不上
+            await send(ws, type="helper.attach", token=token)
+            rejected = await wait_state(ws, "error")
+            assert "不记得这台设备" in rejected["reason"]
+        finally:
+            await ws.close()
+
+
+async def test_clipshare_forget_during_transfer(tmp_path, server, client, helper, bridge):
+    """取文件取到一半时忘记配对：那一轮传送就此作废，但迟到的「连接断了」不能把「已忘记」又改回「连不上」"""
+    folder = write(tmp_path / "文件夹" / "里面.txt", b"inside")
+    files = [write(tmp_path / "甲.txt", b"a" * 200_000), write(tmp_path / "乙.txt", b"b" * 200_000), folder.parent]
+    async with FakeVnc() as vnc:
+        vnc.queue([(C.ENCODING_RAW, (0, 0, 64, 48), H.bgrx(solid((1, 2, 3), 64, 48)))])
+        host, info, ws = await open_clip(client, server, vnc, helper.port)
+        try:
+            await pair(ws, helper.code())
+            helper.simulate([str(item) for item in files])
+            # 那台电脑的清单刚到、这边刚开始取，就忘记配对
+            async with asyncio.timeout(10):
+                while True:
+                    message = json.loads(await ws.recv())
+                    if message.get("type") == "helper" and message.get("state") == "paired" and message.get("files"):
+                        break
+            await send(ws, type="helper.forget")
+            settled = [message for message in await helper_messages(ws, 2.0) if message.get("type") == "helper"]
+            assert settled, "忘记配对之后应该有状态消息"
+            assert settled[-1]["state"] == "unpaired", [(_m["state"], _m["notice"]) for _m in settled]
+            assert settled[-1]["notice"] == "", "通知到了那台电脑，不该留下提醒"
+            assert not any("连接断了" in str(message.get("notice") or "") for message in settled[settled.index(settled[-1]):]), settled
+            assert helper.tokens == {}, "那台电脑上的令牌作废了"
+        finally:
+            await ws.close()
+
+
+async def test_clipshare_forget_while_helper_is_unreachable(tmp_path, server, client, bridge):
+    """助手连不上时忘记配对：本机这边照样清掉，并说明那台电脑还记着这台设备、怎么办"""
+    idle = FakeHelper()
+    await idle.start()
+    port = idle.port
+    await idle.stop()  # 拿一个现在没人监听的端口
+    async with FakeVnc() as vnc:
+        vnc.queue([(C.ENCODING_RAW, (0, 0, 64, 48), H.bgrx(solid((1, 2, 3), 64, 48)))])
+        host, info, ws = await open_clip(client, server, vnc, port, fingerprint="AAAAAAAAAAAAAAAA")
+        try:
+            await wait_state(ws, "needToken")
+            await send(ws, type="helper.attach", token="配对时存下的令牌")
+            failed = await wait_state(ws, "error")
+            assert "连不上那台电脑上的助手" in failed["reason"]
+            await send(ws, type="helper.forget")
+            forgot = await wait_state(ws, "unpaired")
+            assert "它那边还记着这台设备" in forgot["notice"] and "devices.json" in forgot["notice"]
+            assert "那台电脑上也已作废" not in [entry["detail"] for entry in await audit(client, "security") if "忘记" in entry["detail"]][-1]
+            assert (await client.get(f"/api/connections/{host['id']}")).json()["helperFingerprint"] == ""
+        finally:
+            await ws.close()
+
+
 async def test_clipshare_reports_what_it_could_not_transfer(tmp_path, server, client, helper, bridge):
     local, remote = tmp_path / "local", tmp_path / "remote"
     big = write(local / "大文件.bin", os.urandom(2_000_000))  # 超过被控机的单文件上限（1 MB）
@@ -452,6 +569,83 @@ async def test_clipshare_unavailable_without_bridge(tmp_path, monkeypatch):
 # ---------------- 对着真的 Go 助手 ----------------
 
 
+@pytest.mark.skipif(not REAL_HELPER.exists(), reason="需要先 npm run helper:build")
+async def test_real_helper_unpair(tmp_path):
+    """对着真的 Go 助手走一遍配对 → 忘记配对（不经过文件剪贴板服务，只读剪贴板、不改写）：
+    令牌当场作废，助手重启之后也还是作废"""
+    from app.helper.client import HelperClient
+
+    state = tmp_path / "helper-state"
+    port = free_port()
+    codes: list[str] = []
+
+    async def launch() -> subprocess.Popen:
+        process = subprocess.Popen(
+            [str(REAL_HELPER), "serve", "--port", str(port), "--state", str(state), "--name", "真助手"],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        try:
+            async with asyncio.timeout(15):
+                while True:
+                    line = await asyncio.to_thread(process.stdout.readline)
+                    assert line, f"助手提前退出了：{await asyncio.to_thread(process.stderr.read)}"
+                    found = re.search(r"配对码\s+([A-Z2-7]{4}(?:-[A-Z2-7]{4}){3}-\d{6})", line)
+                    if found:
+                        codes.append(found.group(1))
+                        return process
+        except BaseException:
+            process.terminate()
+            raise
+
+    async def connect(token: str = "", fingerprint: str = "") -> HelperClient:
+        client = HelperClient(fingerprint=fingerprint, token=token)
+        await client.connect(lambda: asyncio.open_connection("127.0.0.1", port))
+        return client
+
+    process = await launch()
+    try:
+        part, pin = parse_pairing_code(codes[0])
+        client = await connect(fingerprint=part)
+        try:
+            token = await client.pair(pin, "测试")
+            assert token
+            again = await connect(token=token, fingerprint=part)
+            await again.hello()
+            await again.close()
+            await client.unpair()
+        finally:
+            await client.close()
+
+        rejected = await connect(token=token, fingerprint=part)
+        try:
+            with pytest.raises(HelperError) as caught:
+                await rejected.hello()
+            assert caught.value.code == "unauthorized"
+        finally:
+            await rejected.close()
+        assert not json.loads((state / "devices.json").read_text())["devices"]  # 一台都不剩（Go 存成 null）
+    finally:
+        process.terminate()
+        await asyncio.to_thread(process.wait, 5)
+
+    # 重启之后：证书不变，作废过的令牌还是不认
+    process = await launch()
+    try:
+        assert parse_pairing_code(codes[1])[0] == part, "重启之后证书（指纹）不变"
+        rejected = await connect(token=token, fingerprint=part)
+        try:
+            with pytest.raises(HelperError) as caught:
+                await rejected.hello()
+            assert caught.value.code == "unauthorized"
+        finally:
+            await rejected.close()
+    finally:
+        process.terminate()
+        await asyncio.to_thread(process.wait, 5)
+
+
 @pytest.mark.skipif(
     os.environ.get("OPENVNC_REAL_CLIPBOARD") != "1" or not REAL_HELPER.exists(),
     reason="会改写这台机器真实的系统剪贴板，而且需要先 npm run helper:build；设置 OPENVNC_REAL_CLIPBOARD=1 才跑",
@@ -506,9 +700,16 @@ async def test_clipshare_with_real_helper(tmp_path, server, client, bridge):
 
                 # 再取回来：对方的剪贴板上现在就是我们刚传过去的那三个（助手不把自己刚放上去的当成新变化，
                 # 所以这里由界面主动要一次）
+                seq = bridge.seq()  # 假剪贴板里本来就有这 3 个名字（刚「复制」的），只能等它被重新放上去
                 await send(ws, type="helper.pull")
-                await wait_until(lambda: len(bridge.clipboard()) == 3)
+                await wait_until(lambda: bridge.seq() > seq)
+                await helper_messages(ws, 0.5)  # 等这一轮传送收尾
                 assert received_files(Path(bridge.clipboard()[0]).parent) == {"合同.txt": doc.read_bytes(), "资料/说明.txt": nested.read_bytes(), "大文件.bin": blob.read_bytes()}
+
+                # 忘记配对：真助手把这台设备从 devices.json 里去掉
+                await send(ws, type="helper.forget")
+                assert (await wait_state(ws, "unpaired"))["notice"] == ""
+                assert not json.loads((state / "devices.json").read_text())["devices"]
             finally:
                 await ws.close()
     finally:

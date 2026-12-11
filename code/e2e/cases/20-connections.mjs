@@ -133,7 +133,7 @@ export async function run(t) {
     return '在线 ↔ 离线随端口变化';
   });
 
-  await t.test('表单校验：名称 / 主机 / MAC / 端口', async () => {
+  await t.test('表单校验：名称 / 主机 / MAC / 助手端口', async () => {
     await openNewConnection(app);
     await app.click('.el-drawer button', { text: '保存', exact: true });
     await waitMessage(app, '请输入连接名称');
@@ -145,13 +145,19 @@ export async function run(t) {
     await app.type('.el-drawer input[placeholder^="网卡 MAC"]', 'not-a-mac');
     await app.click('.el-drawer button', { text: '保存', exact: true });
     await waitMessage(app, 'MAC 地址格式不正确');
+    // 助手端口（文件剪贴板）：没开 SSH 隧道也要校验（先把 MAC 清掉，不然先报的还是 MAC）
+    await app.type('.el-drawer input[placeholder^="网卡 MAC"]', '');
+    await app.click('.el-drawer .el-tabs__item', { text: '认证与 SSH 隧道' });
+    await app.type('.el-drawer .el-input-number input', '');
+    await app.click('.el-drawer button', { text: '保存', exact: true });
+    await waitMessage(app, '助手端口范围 1-65535');
     // 抽屉还开着，什么都没存进去
     t.expect(!!(await app.eval(() => document.querySelector('.el-drawer')?.getBoundingClientRect().width)), '校验失败后抽屉不应关闭');
     await app.click('.el-drawer button', { text: '取消', exact: true });
     await waitDrawerClosed(app);
     const { connections } = await app.state('connections');
     t.equal(connections.length, 1, '校验失败不应产生新连接');
-    return '四项校验都拦住了';
+    return '五项校验都拦住了';
   });
 
   await t.test('测试连通性：真实探测 + SSH 跳板探测', async () => {

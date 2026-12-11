@@ -400,6 +400,7 @@ type serveConn struct {
 	conn       net.Conn
 	w          *frameWriter
 	device     string   // 对方的名字（配对时登记的）
+	token      string   // 对方连上来时用的令牌（忘记配对时要作废它）
 	batch      *Batch   // 这一批收到的文件；clip.set 之后才开始下一批
 	batchBytes int64    // 这一批加起来多大
 	current    *inbound // 正在接收的文件
@@ -461,7 +462,9 @@ func (s *serve) handle(raw net.Conn, tlsConfig *tls.Config) {
 			c.replyError(0, errProtocol, err)
 			return
 		}
-		c.dispatch(msg)
+		if c.dispatch(msg) {
+			return
+		}
 	}
 }
 
@@ -503,6 +506,7 @@ func (c *serveConn) authenticate(frame Frame) error {
 			return err
 		}
 		c.device = device
+		c.token = token // 刚配对就要求忘记配对的话，作废的是它
 		c.srv.logf("和新设备「%s」配对成功", device)
 		_ = c.w.writeJSON(Msg{Type: "paired", Token: token})
 	case "hello":
@@ -512,6 +516,7 @@ func (c *serveConn) authenticate(frame Frame) error {
 			return errors.New("令牌不认识")
 		}
 		c.device = device.Name
+		c.token = msg.Token
 	default:
 		c.replyError(0, errBadRequest, errors.New("第一条消息必须是 pair 或 hello"))
 		return fmt.Errorf("第一条消息是「%s」", msg.Type)
@@ -528,7 +533,8 @@ func (c *serveConn) authenticate(frame Frame) error {
 	})
 }
 
-func (c *serveConn) dispatch(msg Msg) {
+// dispatch 处理一条请求；返回 true 表示说完这句就断开（对面已经不想被这台设备记着了）
+func (c *serveConn) dispatch(msg Msg) bool {
 	switch msg.Type {
 	case "ping":
 		_ = c.w.writeJSON(Msg{Type: "pong", T: msg.T})
@@ -536,7 +542,7 @@ func (c *serveConn) dispatch(msg Msg) {
 		files, err := c.srv.clipboardFiles()
 		if err != nil {
 			c.replyError(msg.Id, errIO, err)
-			return
+			return false
 		}
 		_ = c.w.writeJSON(Msg{Type: "clip", Id: msg.Id, Files: publicFiles(files)})
 	case "clip.set":
@@ -547,9 +553,29 @@ func (c *serveConn) dispatch(msg Msg) {
 		c.begin(msg)
 	case "xfer.end":
 		c.end(msg)
+	case "unpair":
+		return c.unpair(msg)
 	default:
 		c.replyError(msg.Id, errBadRequest, fmt.Errorf("不认识的请求「%s」", msg.Type))
 	}
+	return false
+}
+
+// unpair 对面说「忘记配对」：这台设备之后凭这个令牌连不上了，回完就断开。
+// 它之后还想连，得有人在这台电脑的窗口前看着配对码重新配对
+func (c *serveConn) unpair(msg Msg) bool {
+	known, err := c.srv.state.RevokeToken(c.token)
+	if err != nil {
+		c.replyError(msg.Id, errIO, errors.New("没能记下「忘记配对」：请在这台电脑上删除数据目录里的 devices.json"))
+		return false
+	}
+	if known {
+		c.srv.logf("设备「%s」忘记了配对", c.device)
+	} else {
+		c.srv.logf("设备「%s」要求忘记配对（本来就没有登记）", c.device)
+	}
+	_ = c.w.writeJSON(Msg{Type: "done", Id: msg.Id})
+	return true
 }
 
 // setClipboard 把这一批收到的文件放到被控机的剪贴板上

@@ -19,6 +19,7 @@
     {type:'helper', state, reason, notice, device, limits, files, localFiles, canSend, canRecv, token?}
     {type:'helperProgress', direction, name, transferred, total, index, count} / {type:'helperProgress', done:true}
 界面发来的请求：helper.attach {token} / helper.pair {code} / helper.forget / helper.refresh / helper.push / helper.pull {refs}
+（helper.forget 会先请助手作废这台设备的令牌，再清掉本机的记录）
 """
 
 from __future__ import annotations
@@ -295,21 +296,40 @@ class ClipShare:
             await self._pull(link, link.files)
 
     async def _forget(self, link: ClipLink) -> None:
+        # 连得上就先让那台电脑忘掉这台设备（unpair）：旧令牌从此作废。连不上时通知不到——本机这边已经忘了，
+        # 那边的令牌没人再用，但也没被吊销，在弹层里说明怎么办
+        revoked = False
+        client = link.client
+        if client is not None and link.state == "paired" and link.token:
+            try:
+                await asyncio.wait_for(client.unpair(), 10.0)
+                revoked = True
+            except (HelperError, asyncio.TimeoutError, OSError) as exc:
+                log.info("让「%s」忘记配对没有成功：%s", link.name, exc)
+        paired_before = bool(link.token or link.fingerprint)
         await self._drop(link)
         link.token, link.notice = "", ""
         await asyncio.to_thread(self.repos.set_helper_fingerprint, link.connection_id, "")
-        await asyncio.to_thread(self.repos.add_audit, "security", link.name, "忘记了远程助手的配对")
+        await asyncio.to_thread(
+            self.repos.add_audit, "security", link.name, "忘记了远程助手的配对" + ("（那台电脑上也已作废）" if revoked else "")
+        )
         link.state = "unpaired" if self.bridge.available else "unavailable"
+        if paired_before and not revoked:
+            link.notice = "那台电脑上的助手现在连不上，它那边还记着这台设备。要彻底断开，请在那台电脑上删除助手数据目录（openvnc-helper.state）里的 devices.json"
         self._state(link)
 
     async def _refresh(self, link: ClipLink) -> None:
         client = link.client
         if client is None or link.state != "paired":
             return
+        generation = link.generation
         try:
             files = await client.clip_get()
         except HelperError as exc:
-            await self._failed(link, exc)
+            if link.generation == generation:
+                await self._failed(link, exc)
+            return
+        if link.generation != generation:
             return
         link.files = files
         self._state(link)
@@ -335,6 +355,7 @@ class ClipShare:
             refs = _refs(files)
             if client is None or link.state != "paired":
                 return
+            generation = link.generation
             if not link.can_send() and not force:
                 return  # 设置成只收 / 关：本机的文件不往外传
             if refs == link.pushed_refs and not force:
@@ -389,6 +410,11 @@ class ClipShare:
                     done_bytes += size
                 await client.clip_set(tops)
                 link.pushed_refs = refs
+                # 那台电脑的剪贴板现在装的就是刚传过去的文件。助手不会把自己放上去的变化通知回来，
+                # 所以这里重新读一遍它的清单（取文件用的编号也换了）：弹层里才是准的，「取到本机」才不会去要旧文件
+                link.files = await client.clip_get()
+                link.pulled_refs = ()
+                self._state(link)
                 await asyncio.to_thread(
                     self.repos.add_audit,
                     "file",
@@ -397,15 +423,19 @@ class ClipShare:
                     f"（{len(entries)} 个文件，{_size_text(total)}）",
                 )
             except HelperError as exc:
-                await self._failed(link, exc)
+                if link.generation == generation:
+                    await self._failed(link, exc)
             except OSError as exc:
-                await self._failed(link, HelperError("local", f"读本机的文件出错（{exc.strerror or exc}）"))
+                if link.generation == generation:
+                    await self._failed(link, HelperError("local", f"读本机的文件出错（{exc.strerror or exc}）"))
             finally:
                 link.progress = None
                 self._progress(link, done=True)
+            if link.generation != generation:
+                return  # 传到一半这段连接被放下了（忘记配对、会话关闭）：迟到的结果不再算数
             if skipped:
                 link.notice = "有文件没有传送：" + "；".join(skipped[:3]) + ("…" if len(skipped) > 3 else "")
-                self._state(link)
+            self._state(link)  # 上一次的说明清掉了（或者换成了这一次的），都要让界面知道
 
     # ---------------- 被控机 → 本机 ----------------
 
@@ -423,6 +453,7 @@ class ClipShare:
             refs = _refs(files)
             if client is None or link.state != "paired":
                 return
+            generation = link.generation
             if not link.can_recv() and not force:
                 return  # 设置成只发 / 关：那边的文件不往本机取
             if refs == link.pulled_refs and not force:
@@ -457,17 +488,21 @@ class ClipShare:
                     )
             except HelperError as exc:
                 await receive.abort()  # 先把没收完的半截文件收掉，再告诉界面
-                await self._failed(link, exc)
+                if link.generation == generation:
+                    await self._failed(link, exc)
             except OSError as exc:
                 await receive.abort()
-                await self._failed(link, HelperError("local", f"写接收目录出错（{exc.strerror or exc}）"))
+                if link.generation == generation:
+                    await self._failed(link, HelperError("local", f"写接收目录出错（{exc.strerror or exc}）"))
             finally:
                 await receive.abort()  # 成功时没有残留，这一步什么都不做
                 link.progress = None
                 self._progress(link, done=True)
+            if link.generation != generation:
+                return  # 取到一半这段连接被放下了（忘记配对、会话关闭）：迟到的结果不再算数
             if notes:
                 link.notice = "；".join(notes)
-                self._state(link)
+            self._state(link)
 
     # ---------------- 出错 / 通知 ----------------
 

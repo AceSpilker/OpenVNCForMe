@@ -6,18 +6,20 @@
 #   - 推送 v* 标签（构建 + 发布到 GitHub Releases）
 #   - 手动 workflow_dispatch（仅构建）
 #
-# 两阶段：
-#   engine  —— 四种机器各自跑类型检查与后端测试，并构建「本机架构」的 PyInstaller 引擎，上传 dist/engine-<arch>
+# 四类任务：
+#   engine  —— 四种机器各自跑类型检查，并构建「本机架构」的 PyInstaller 引擎，上传 dist/engine-<arch>
+#   tests   —— 同样四种机器各自跑后端测试。和 engine 分开：测试在某台机器上卡住或失败，不应挡住安装包的构建；
+#              发布（下面的 release）要求两者都通过
 #   package —— 每个系统一台打包机，把同一系统两个架构的引擎汇总到 dist/ 后一次打包
 #              （scripts/dist.mjs 只打有引擎的架构），再用打出来的真实应用做冒烟
 #   release —— 打 v* 标签时把安装包与 latest*.yml 挂到 GitHub Release
 #
-# 为什么分两阶段：PyInstaller 引擎只能在同架构的机器上构建。如果每台机器各自打全部架构，
+# 为什么引擎和打包分两阶段：PyInstaller 引擎只能在同架构的机器上构建。如果每台机器各自打全部架构，
 # 另一个架构的安装包里就没有侧车引擎，装上会报「侧车引擎不存在」；
 # 而且各任务各出一份 latest*.yml，会互相覆盖，自动更新只能覆盖到一个架构。
 #
-# 矩阵：
-#   engine  ：windows-2025 (x64) / windows-11-arm (arm64) / macos-15 (arm64) / macos-15-intel (x64)
+# 矩阵（engine 和 tests 相同）：
+#   windows-2025 (x64) / windows-11-arm (arm64) / macos-15 (arm64) / macos-15-intel (x64)
 #   package ：windows-2025 / macos-15
 #
 # 签名与公证：
@@ -60,7 +62,7 @@ env:
 
 jobs:
   engine:
-    name: engine + tests (${{ matrix.os }} / ${{ matrix.arch }})
+    name: engine (${{ matrix.os }} / ${{ matrix.arch }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     defaults:
@@ -113,15 +115,6 @@ jobs:
       - name: 前端与 Electron 类型检查（含模板严格检查）
         run: npm run typecheck
 
-      # -v 加上不缓冲输出：每个用例跑完就写一行到日志，卡住时能直接看出停在哪一条。
-      # faulthandler_timeout：单个用例超过 90 秒，就把所有线程的调用栈打进日志。
-      # 这一步单独限时，测试卡死时不用等到整个任务的时限才拿到日志。
-      - name: 后端测试（pytest）
-        timeout-minutes: 20
-        env:
-          PYTHONUNBUFFERED: '1'
-        run: npm test -- -v -o faulthandler_timeout=90 --durations=20
-
       - name: 构建引擎（PyInstaller，本机架构）
         run: npm run engine:build
 
@@ -133,6 +126,58 @@ jobs:
           if-no-files-found: error
           retention-days: 3
           path: code/dist/engine-*
+
+  tests:
+    name: backend tests (${{ matrix.os }} / ${{ matrix.arch }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: code
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-2025
+            arch: x64
+          - os: windows-11-arm
+            arch: arm64
+          - os: macos-15
+            arch: arm64
+          - os: macos-15-intel
+            arch: x64
+
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      # npm test 只用到 Node 自带的能力，不需要 npm ci
+      - name: 安装 Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: 安装 Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: 安装 uv
+        uses: astral-sh/setup-uv@v10.4.2
+
+      - name: 创建 backend/.venv 并安装后端依赖
+        run: |
+          uv venv backend/.venv --python 3.12 --allow-existing
+          uv pip install --python backend/.venv -r backend/requirements-dev.txt -c backend/requirements.lock.txt
+
+      # -v 加上不缓冲输出：每个用例跑完就写一行到日志，卡住时能直接看出停在哪一条。
+      # faulthandler_timeout：单个用例超过 90 秒，就把所有线程的调用栈打进日志。
+      # 这一步单独限时，测试卡死时不用等到整个任务的时限才拿到日志。
+      - name: 后端测试（pytest）
+        timeout-minutes: 12
+        env:
+          PYTHONUNBUFFERED: '1'
+        run: npm test -- -v -o faulthandler_timeout=90 --durations=20
 
   package:
     name: package (${{ matrix.os }})
@@ -220,7 +265,8 @@ jobs:
 
   release:
     name: 发布 GitHub Release
-    needs: package
+    # 安装包打出来了、而且四种机器上的后端测试都通过，才发布
+    needs: [package, tests]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     steps:

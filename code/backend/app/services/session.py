@@ -22,7 +22,7 @@ from app.errors import ApiError, error_from_rfb
 from app.rfb.auth import AuthOptions
 from app.rfb.client import QUALITY_LEVELS, Bell, Clipboard, DesktopName, FormatChanged, ResizeResult, RfbClient, Update
 from app.rfb.errors import ConnectionClosed, ProtocolError
-from app.rfb.transport import SshChannelTransport, open_tcp
+from app.rfb.transport import SshChannelTransport, Transport, open_tcp
 from app.storage.repo import Repositories, normalize_connection, now_str
 from .ssh import connect_ssh, open_forward, parse_hops
 
@@ -123,6 +123,8 @@ class SessionManager:
         )
 
         tunnel = None
+        transport: Transport | None = None
+        client: RfbClient | None = None
         try:
             if connection.get("sshTunnel"):
                 hops = parse_hops(
@@ -148,6 +150,15 @@ class SessionManager:
         except BaseException as exc:
             if tunnel is not None:
                 tunnel.close()
+            # 握手没走完也要马上断开（密码错、协议不对、证书待确认……）。以前没有这一步，连接要等垃圾回收才释放：
+            # 密码连续输错几次就会同时挂着好几条到对方主机的连接；Windows 上事件循环关闭时还会一直等它上面的
+            # 读操作，后端可能退不出去
+            closing = client.close() if client is not None else (transport.close() if transport is not None else None)
+            if closing is not None:
+                try:
+                    await asyncio.wait_for(closing, 3)
+                except Exception:  # noqa: BLE001 - 关不掉也不改变原来报给用户的错误
+                    pass
             api_error = error_from_rfb(exc)
             if api_error is None:
                 raise

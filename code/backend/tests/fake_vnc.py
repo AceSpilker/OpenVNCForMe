@@ -178,6 +178,11 @@ class FakeVnc:
             await t.write(struct.pack(">I", chosen))
         else:
             await t.write(bytes([len(self.securities)]) + bytes(self.securities))
+            if not self.securities:
+                # 按协议，空列表表示服务器拒绝连接，后面要跟一段说明文字（长度 + 内容），然后断开。
+                # 少了这段文字，客户端会一直等它，直到握手超时（15 秒）才能报「被拒绝」，测试白等这么久
+                await t.write(struct.pack(">I", 0))
+                raise ConnectionClosed("server refused")
             chosen = (await readexactly(t, 1))[0]
 
         ok = True

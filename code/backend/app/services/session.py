@@ -1,7 +1,17 @@
 """会话管理：建立 VNC 连接，把帧缓冲更新推给渲染进程的 WebSocket，转发键鼠与剪贴板。
 
-节流方式：每发送完一帧才向远程主机请求下一次更新，并且同一时刻最多只有一个未完成的请求，
-所以远程主机的发送节奏跟着渲染进度走，不会把帧堆在内存里。
+画面是一条两段的流水线：
+
+  读帧（RfbClient 的读循环）  收到一次更新就把它画进帧缓冲，按帧率上限节流，然后向远程主机请求下一次更新；
+  投递（每个会话一个任务）    把变化区域从帧缓冲里取出来，压缩后发给渲染进程；上一帧等到渲染进程的回执
+                              （或超时）才发下一帧。
+
+以前这两段是连在一起做的：收到一帧之后要先压缩、发送，才去请求下一帧。压缩要十来毫秒，发送要等渲染
+进程那边的消息循环，全都算进了向远程主机要下一帧的等待里；渲染进程忙不过来时帧还会在通道里越积越多，
+看到的是越来越旧的画面。分开之后，压缩和渲染的时间不再拖慢要帧的节奏（压缩放在线程里做），渲染慢的
+时候新画面在「待发」位置上合并，永远只发最新的一帧。
+
+所以帧确认不只是统计用：渲染进程画完每一帧都要回执。
 """
 from __future__ import annotations
 
@@ -26,11 +36,20 @@ from app.rfb.transport import SshChannelTransport, Transport, open_tcp
 from app.storage.repo import Repositories, normalize_connection, now_str
 from .ssh import connect_ssh, open_forward, parse_hops
 
-FRAME_MAGIC = b"OVF1"
+FRAME_MAGIC = b"OVF2"
 FRAME_HEADER = struct.Struct("<4sHHHH")  # 魔数、帧号、矩形数、帧缓冲宽、高
 FRAME_RECT = struct.Struct("<HHHH")
 CONNECT_TIMEOUT = 10.0
 STATS_INTERVAL = 1.0
+# 等渲染进程回执最多等多久。回执准时就越等越短（有下限），迟迟不来就越等越长（有上限）：
+# 渲染进程特别慢的时候不会因为它跟不上就往通道里灌帧；回执偶尔丢了也不会把整条流水线卡死
+ACK_TIMEOUT_MIN = 0.1
+ACK_TIMEOUT_MAX = 1.0
+# 发给渲染进程的帧要不要压缩。压缩要占两头各一个线程、解压出来的还是同样多的字节，所以只有
+# 压完确实小很多才值得；小帧、照片和视频这类压不小的画面直接发原始数据
+FRAME_COMPRESS_LEVEL = 1
+FRAME_COMPRESS_MIN_BYTES = 4096
+FRAME_COMPRESS_MAX_RATIO = 0.5
 GRACE_SECONDS = 30.0  # 最后一个观看者离开后会话保留多久（页面刷新、重连时可以接回）
 ADAPTIVE_ACTIVE_WINDOW = 1.0  # 距上一帧在这个秒数内，才算「画面在连续变化」
 LATENCY_WINDOW = 3.0  # 延迟取最近这么多个秒里帧响应时间的最小值
@@ -45,6 +64,32 @@ OP_CLIPBOARD = 0x05
 SECURITY_NAMES = {1: "无认证", 2: "VNC 密码", 16: "Tight", 19: "VeNCrypt", 30: "ARD"}
 
 log = logging.getLogger("openvnc.session")
+
+
+@dataclass
+class PendingFrame:
+    """从帧缓冲里取好、等着发给渲染进程的一帧。像素是取出来那一刻的快照，之后帧缓冲怎么变都不影响它。"""
+
+    width: int
+    height: int
+    rects: list[tuple[int, int, int, int]]
+    pixels: list[bytes]
+    encodings: dict[str, int]
+
+
+def encode_frame(frame_id: int, frame: PendingFrame) -> bytes:
+    """一帧 → 要发给渲染进程的字节。以 'OVF2' 开头的是没压缩的帧，其余是 zlib 压缩的（布局见 shared/protocol.ts）。
+
+    这个函数在线程里跑：大帧的压缩要十来毫秒，不能占着事件循环。
+    """
+    parts = [FRAME_HEADER.pack(FRAME_MAGIC, frame_id, len(frame.rects), frame.width, frame.height)]
+    parts.extend(FRAME_RECT.pack(*rect) for rect in frame.rects)
+    parts.extend(frame.pixels)
+    raw = b"".join(parts)
+    if len(raw) < FRAME_COMPRESS_MIN_BYTES:
+        return raw
+    packed = zlib.compress(raw, FRAME_COMPRESS_LEVEL)
+    return packed if len(packed) <= len(raw) * FRAME_COMPRESS_MAX_RATIO else raw
 
 
 @dataclass
@@ -63,9 +108,15 @@ class Session:
     listeners: set = field(default_factory=set)
     send_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     stream_task: asyncio.Task | None = None
+    deliver_task: asyncio.Task | None = None
     stats_task: asyncio.Task | None = None
     close_timer: asyncio.TimerHandle | None = None
     closing: bool = False
+    # 投递流水线
+    pending: PendingFrame | None = None  # 取好了、还没发出去的帧（新来的画面合并进来）
+    pending_event: asyncio.Event = field(default_factory=asyncio.Event)
+    ack_event: asyncio.Event = field(default_factory=asyncio.Event)
+    ack_timeout: float = field(default_factory=lambda: ACK_TIMEOUT_MIN)  # 创建时取，测试里可以改模块常量
     # 流控与统计
     frame_id: int = 0
     outstanding: int = 0  # 已向远程主机请求、尚未收到的更新数
@@ -239,7 +290,11 @@ class SessionManager:
         if session.close_timer is not None:
             session.close_timer.cancel()
         current = asyncio.current_task()
-        tasks = [t for t in (session.stream_task, session.stats_task) if t is not None and t is not current and not t.done()]
+        tasks = [
+            t
+            for t in (session.stream_task, session.deliver_task, session.stats_task)
+            if t is not None and t is not current and not t.done()
+        ]
         for task in tasks:
             task.cancel()
         if tasks:
@@ -319,6 +374,8 @@ class SessionManager:
             session.close_timer = None
         if session.stream_task is None or session.stream_task.done():
             session.stream_task = asyncio.create_task(self._stream_loop(session))
+        if session.deliver_task is None or session.deliver_task.done():
+            session.deliver_task = asyncio.create_task(self._deliver_loop(session))
         if session.stats_task is None or session.stats_task.done():
             session.stats_task = asyncio.create_task(self._stats_loop(session))
 
@@ -408,11 +465,13 @@ class SessionManager:
                 # 空闲之后的第一帧等的是「桌面有变化」，等得再久也不算慢。
                 session.latencies.append((now, (now - session.request_sent_at) * 1000))
             if not session.listeners:
+                session.pending = None
                 return  # 没有观看者时不再请求更新，等有人接回来再要最新画面
             if event.resized:
                 await self._send_text(session, {"type": "frameinfo", "width": client.width, "height": client.height})
+                session.pending = None  # 还没发出去的那一帧是旧分辨率的，作废：接下来会有一帧整屏
             if event.rects:
-                await self._send_frame(session, event)
+                self._stage_frame(session, event)
             await self._after_frame(session, event)
         elif isinstance(event, FormatChanged):
             session.pending_full = True
@@ -433,7 +492,9 @@ class SessionManager:
             pass
 
     async def _after_frame(self, session: Session, update: Update) -> None:
-        """一帧发完之后：按帧率上限节流，必要时切换画质，然后请求下一次更新。"""
+        """收到一帧之后：按帧率上限节流，必要时切换画质，然后请求下一次更新。
+
+        画面已经交给投递任务了（_stage_frame），这里不等压缩和发送。"""
         interval = 1.0 / session.fps_cap
         wait = interval - (time.monotonic() - session.last_frame_at)
         if wait > 0:
@@ -486,29 +547,52 @@ class SessionManager:
             pass
         session.pending_full = False
 
-    async def _send_frame(self, session: Session, update: Update) -> None:
+    def _stage_frame(self, session: Session, update: Update) -> None:
+        """把这次更新的变化区域从帧缓冲里取出来，交给投递任务。上一帧还没发出去时，两帧的变化区域合成一帧。"""
         fb = session.client.fb
         if fb is None:
             return
         height, width = fb.shape[:2]
         rects = merge_rects(update.rects, width, height)
-        for name, count in update.encodings.items():
-            session.encodings[name] += count
+        pending = session.pending
+        if pending is not None and (pending.width, pending.height) == (width, height):
+            # 合并后的区域现在在帧缓冲里都是最新画面（后来的更新已经盖在上面了），直接重新取。
+            # 两帧里一模一样的矩形只留一个
+            rects = merge_rects(list(dict.fromkeys(rects + pending.rects)), width, height)
+        session.pending = PendingFrame(
+            width, height, rects, [fb[y : y + h, x : x + w].tobytes() for x, y, w, h in rects], dict(update.encodings)
+        )
+        session.pending_event.set()
 
+    async def _deliver_loop(self, session: Session) -> None:
+        """把待发的帧送给渲染进程，上一帧等到回执（或超时）再发下一帧。"""
+        while True:
+            await session.pending_event.wait()
+            session.pending_event.clear()
+            frame, session.pending = session.pending, None
+            if frame is None or not session.listeners:
+                continue  # 没人看：这一帧不要了，有人接回来时会重新要一帧整屏
+            await self._send_frame(session, frame)
+            try:
+                await asyncio.wait_for(session.ack_event.wait(), session.ack_timeout)
+                session.ack_timeout = max(ACK_TIMEOUT_MIN, session.ack_timeout * 0.5)
+            except TimeoutError:
+                session.ack_timeout = min(ACK_TIMEOUT_MAX, session.ack_timeout * 2)
+
+    async def _send_frame(self, session: Session, frame: PendingFrame) -> None:
         session.frame_id = (session.frame_id % 0xFFFF) + 1
-        parts = [FRAME_HEADER.pack(FRAME_MAGIC, session.frame_id, len(rects), width, height)]
-        for x, y, w, h in rects:
-            parts.append(FRAME_RECT.pack(x, y, w, h))
-        for x, y, w, h in rects:
-            parts.append(fb[y : y + h, x : x + w].tobytes())
-        payload = zlib.compress(b"".join(parts), 1)
+        frame_id = session.frame_id
+        payload = await asyncio.to_thread(encode_frame, frame_id, frame)
+        for name, count in frame.encodings.items():
+            session.encodings[name] += count
         sent_at = time.monotonic()
-        session.pending_ack[session.frame_id] = sent_at
+        session.pending_ack[frame_id] = sent_at
         if len(session.pending_ack) > 256:  # 渲染进程一直不回执时别让字典无限增长
             cutoff = sent_at - 10
             session.pending_ack = {k: v for k, v in session.pending_ack.items() if v >= cutoff}
         session.frames_sent += 1
         session.bytes_sent += len(payload)
+        session.ack_event.clear()  # 先清再发：回执可能马上就到
         await self._send_bytes(session, payload)
 
     def _on_frame_ack(self, session: Session, frame_id: int) -> None:
@@ -517,6 +601,7 @@ class SessionManager:
             return
         latency = (time.monotonic() - sent_at) * 1000
         session.render_latency_ms = latency if session.render_latency_ms == 0 else session.render_latency_ms * 0.8 + latency * 0.2
+        session.ack_event.set()
 
     async def _stats_loop(self, session: Session) -> None:
         last = time.monotonic()
@@ -610,9 +695,11 @@ def decode_clipboard(data: bytes, mode: str) -> str:
 
 
 __all__ = [
+    "PendingFrame",
     "Session",
     "SessionManager",
     "decode_clipboard",
     "encode_clipboard",
+    "encode_frame",
     "merge_rects",
 ]

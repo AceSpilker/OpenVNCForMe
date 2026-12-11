@@ -366,10 +366,18 @@ export interface ImportResult {
  *   {type:'error', message}
  *   {type:'closed', reason}
  *
- * 后端 → 渲染进程，二进制帧 = zlib 压缩后的画面帧，解压后布局（小端）：
- *   'OVF1' | u16 frameId | u16 rectCount | u16 fbWidth | u16 fbHeight
+ * 后端 → 渲染进程，二进制帧 = 画面帧。先看消息开头：
+ *   以 'OVF2' 开头：没有压缩，消息本身就是帧（大帧、压缩了也小不了多少的画面直接发原始数据，
+ *                   两头都省一次压缩 / 解压）；
+ *   否则：zlib 压缩的帧，解压后以 'OVF2' 开头（旧版后端是 'OVF1'，布局相同，照常接受）。
+ * 帧的布局（小端）：
+ *   'OVF2' | u16 frameId | u16 rectCount | u16 fbWidth | u16 fbHeight
  *   | rectCount × (u16 x, u16 y, u16 w, u16 h)
  *   | 依次为每个矩形的像素：RGBA8888、行主序、无行对齐
+ *
+ * 节奏：后端同一时刻只有一帧在等回执。发出一帧后等到它的帧确认（或超时）才发下一帧，
+ * 期间远程来的新画面合并成待发的一帧（只发最新画面，不堆积过期帧）。所以帧确认不只是统计用，
+ * 渲染进程画完每一帧都要回执，否则后端会按超时的节奏降下来。
  */
 
 export interface WsReady {
@@ -433,7 +441,9 @@ export type ServerMessage =
   | WsError
   | WsClosed;
 
-export const FRAME_MAGIC = 'OVF1';
+export const FRAME_MAGIC = 'OVF2';
+/** 旧版帧的魔数（0.1.x 的后端），布局和现在一样 */
+export const FRAME_MAGIC_V1 = 'OVF1';
 /** 二进制帧头长度：魔数 4 字节 + 4 个 u16（frameId、rectCount、fbWidth、fbHeight） */
 export const FRAME_HEADER_SIZE = 12;
 /** 单个矩形头长度：4 个 u16 */

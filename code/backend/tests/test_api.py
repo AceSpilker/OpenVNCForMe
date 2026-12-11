@@ -6,6 +6,7 @@ import csv
 import io
 import ipaddress
 import json
+import os
 import socket
 import struct
 import threading
@@ -85,9 +86,10 @@ async def create(http: httpx.AsyncClient, **fields) -> dict:
 
 
 def parse_frame(blob: bytes):
-    raw = zlib.decompress(blob)
+    # 以 'OVF2' 开头的消息是没压缩的帧，其余是 zlib 压缩的（解压后同样以 'OVF2' 开头）
+    raw = blob if blob.startswith(b"OVF2") else zlib.decompress(blob)
     magic, frame_id, count, width, height = struct.unpack_from("<4sHHHH", raw)
-    assert magic == b"OVF1"
+    assert magic == b"OVF2"
     rects = [struct.unpack_from("<HHHH", raw, 12 + 8 * i) for i in range(count)]
     offset = 12 + 8 * count
     pixels = []
@@ -96,6 +98,15 @@ def parse_frame(blob: bytes):
         offset += w * h * 4
     assert offset == len(raw), "帧的像素长度与矩形声明不一致"
     return frame_id, rects, width, height, pixels
+
+
+async def recv_frame(ws, timeout: float = 5.0) -> tuple:
+    """接收下一帧画面（跳过中间的统计等文本消息）并解析。"""
+    async with asyncio.timeout(timeout):
+        while True:
+            message = await ws.recv()
+            if isinstance(message, bytes):
+                return parse_frame(message)
 
 
 async def recv_json(ws, kind: str | None = None, timeout: float = 5.0) -> dict:
@@ -388,6 +399,89 @@ async def test_session_streams_frames_and_forwards_input(server: LiveServer, cli
         assert (await client.get(f"/api/connections/{host['id']}")).json()["lastConnected"] is not None
         audit = (await client.get("/api/audit")).json()
         assert {e["type"] for e in audit} >= {"connect", "disconnect", "system"}
+
+
+def test_frame_is_sent_raw_unless_compression_pays_off():
+    """发给渲染进程的帧：小帧和压不小的画面直接发原始数据（两头都省一次压缩 / 解压），压完不到一半才压缩。"""
+    from app.services.session import FRAME_HEADER, PendingFrame, encode_frame
+
+    def frame(pixels: bytes, size: tuple[int, int]) -> PendingFrame:
+        return PendingFrame(size[0], size[1], [(0, 0, size[0], size[1])], [pixels], {})
+
+    def uncompressed(frame_id: int, pixels: bytes, size: tuple[int, int] = (64, 64)) -> bytes:
+        return FRAME_HEADER.pack(b"OVF2", frame_id, 1, size[0], size[1]) + struct.pack("<HHHH", 0, 0, *size) + pixels
+
+    pixel = bytes([10, 20, 30, 255])
+    assert encode_frame(7, frame(pixel, (1, 1))) == uncompressed(7, pixel, (1, 1)), "很小的帧不压缩"
+
+    noise = os.urandom(64 * 64 * 4)
+    assert encode_frame(8, frame(noise, (64, 64))) == uncompressed(8, noise), "没有规律的像素压不小，直接发原始数据"
+
+    flat = pixel * (64 * 64)
+    packed = encode_frame(9, frame(flat, (64, 64)))
+    assert not packed.startswith(b"OVF2") and zlib.decompress(packed) == uncompressed(9, flat), "纯色画面压缩后小很多，发压缩的"
+    assert len(packed) < len(flat) // 100
+
+
+async def test_next_frame_waits_for_ack_and_merges_newer_picture(server: LiveServer, client: httpx.AsyncClient, monkeypatch):
+    """上一帧没等到回执时不发下一帧：期间远程来的新画面合并成一帧，回执一到只发最新的那一份。"""
+    import app.services.session as session_module
+
+    monkeypatch.setattr(session_module, "ACK_TIMEOUT_MIN", 2.0)  # 测试期间不会因为超时放行
+    async with FakeVnc() as vnc:
+        # 假服务端每收到一次更新请求弹出一帧：先排好三帧——整屏，然后两个不同位置的小更新
+        vnc.queue([(C.ENCODING_RAW, (0, 0, 320, 200), H.bgrx(solid((1, 2, 3), 320, 200)))])
+        vnc.queue([(C.ENCODING_RAW, (10, 10, 20, 20), H.bgrx(solid((200, 0, 0), 20, 20)))])
+        vnc.queue([(C.ENCODING_RAW, (200, 150, 40, 30), H.bgrx(solid((0, 200, 0), 40, 30)))])
+        host = await create(client, host="127.0.0.1", port=vnc.port)
+        info = (await client.post("/api/sessions", json={"connectionId": host["id"]})).json()
+        url = server.ws(f"/ws/session/{info['sessionId']}?token={TOKEN}")
+        async with ws_connect(url, max_size=None) as ws:
+            await recv_json(ws, "ready")
+            first_id, rects, _, _, _ = await recv_frame(ws)
+            assert rects == [(0, 0, 320, 200)]
+
+            # 一直不回执。第 4 次更新请求发出，说明后两次更新都已经收到并处理过了（连接时 1 次，之后每帧 1 次）
+            await vnc.wait_for("update_request", 4)
+            with pytest.raises(TimeoutError):
+                await recv_frame(ws, 0.5)
+
+            await ws.send(struct.pack("<BH", 0x03, first_id))
+            merged_id, rects, _, _, pixels = await recv_frame(ws)
+            assert merged_id != first_id and set(rects) == {(10, 10, 20, 20), (200, 150, 40, 30)}
+            assert {p[:3] for p in pixels} == {bytes([200, 0, 0]), bytes([0, 200, 0])}
+        await client.delete(f"/api/sessions/{info['sessionId']}")
+
+
+async def test_frames_keep_flowing_when_ack_never_comes(server: LiveServer, client: httpx.AsyncClient, monkeypatch):
+    """渲染进程一直不回执（页面被挂起、回执丢了）：等够超时时间就发下一帧，画面不会停住。"""
+    import app.services.session as session_module
+
+    monkeypatch.setattr(session_module, "ACK_TIMEOUT_MIN", 0.05)
+    monkeypatch.setattr(session_module, "ACK_TIMEOUT_MAX", 0.2)
+    async with FakeVnc() as vnc:
+        vnc.queue([(C.ENCODING_RAW, (0, 0, 320, 200), H.bgrx(solid((1, 2, 3), 320, 200)))])
+        reds = (60, 120, 180)
+        colors = {bytes([red, 0, 0]) for red in reds}
+        # 三个小更新在不同的位置：等待期间合并成一帧时，先来的不会被后来的盖掉
+        for red, left in zip(reds, (0, 16, 32)):
+            vnc.queue([(C.ENCODING_RAW, (left, 0, 8, 8), H.bgrx(solid((red, 0, 0), 8, 8)))])
+        host = await create(client, host="127.0.0.1", port=vnc.port)
+        info = (await client.post("/api/sessions", json={"connectionId": host["id"]})).json()
+        url = server.ws(f"/ws/session/{info['sessionId']}?token={TOKEN}")
+        async with ws_connect(url, max_size=None) as ws:
+            await recv_json(ws, "ready")
+            _, rects, _, _, _ = await recv_frame(ws, 3)
+            assert rects == [(0, 0, 320, 200)]
+            # 全程不发回执。等待期间到的更新会合并，所以不限定分几帧，只要求三次更新的画面最终都到了
+            loop = asyncio.get_running_loop()
+            deadline = loop.time() + 3
+            seen = set()
+            while seen != colors:
+                assert loop.time() < deadline, "没有回执时画面不应该停住"
+                _, _, _, _, pixels = await recv_frame(ws, max(0.1, deadline - loop.time()))
+                seen.update(pixel[:3] for pixel in pixels)
+        await client.delete(f"/api/sessions/{info['sessionId']}")
 
 
 def test_adaptive_quality_only_counts_active_frames():

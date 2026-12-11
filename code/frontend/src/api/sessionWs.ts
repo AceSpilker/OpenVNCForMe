@@ -1,6 +1,7 @@
 /**
  * 会话 WebSocket 客户端：GET /ws/session/{sessionId}
- * 文本帧 = JSON ServerMessage；二进制帧 = zlib(deflate) 压缩的 OVF1 画面帧。
+ * 文本帧 = JSON ServerMessage；二进制帧 = 画面帧：以 'OVF2' 开头的是没压缩的帧，
+ * 其余是 zlib 压缩的帧（解压后以 'OVF2' 或旧版 'OVF1' 开头）。
  * 字节布局见 shared/protocol.ts「WebSocket 协议」（小端）。
  */
 import {
@@ -35,26 +36,38 @@ export interface SessionWsHandlers {
   onTransportError(message: string): void;
 }
 
-const MAGIC = 0x31_46_56_4f; // 'OVF1' 小端读取 (O=0x4f,V=0x56,F=0x46,1=0x31)
+const MAGIC = 0x32_46_56_4f; // 'OVF2' 小端读取 (O=0x4f,V=0x56,F=0x46,2=0x32)
+const MAGIC_V1 = 0x31_46_56_4f; // 旧版后端的 'OVF1'
+const MAGIC_OFFSET = 0; // 魔数在帧头的位置
 
-/** zlib(deflate 容器) 解压 */
-async function inflate(data: Uint8Array): Promise<Uint8Array> {
+function isMagic(data: Uint8Array, magic: number): boolean {
+  if (data.length < 4) return false;
+  return new DataView(data.buffer, data.byteOffset, data.byteLength).getUint32(MAGIC_OFFSET, true) === magic;
+}
+
+/** zlib(deflate 容器) 解压。不经过 Blob：数据直接写进解压流，少拷贝一次 */
+async function inflate(data: Uint8Array<ArrayBuffer>): Promise<Uint8Array> {
   const ds = new DecompressionStream('deflate');
-  const stream = new Blob([data as BlobPart]).stream().pipeThrough(ds);
-  const buf = await new Response(stream).arrayBuffer();
+  const writer = ds.writable.getWriter();
+  const written = writer.write(data).then(() => writer.close());
+  // 数据损坏时读出那一边也会报错，由调用方统一处理；这里只保证不留一个没人处理的拒绝
+  written.catch(() => undefined);
+  const buf = await new Response(ds.readable).arrayBuffer();
+  await written;
   return new Uint8Array(buf);
 }
 
 /**
- * 解析 OVF1 帧（小端）：
- *   'OVF1' | u16 frameId | u16 rectCount | u16 fbWidth | u16 fbHeight
+ * 解析画面帧（小端）：
+ *   'OVF2' | u16 frameId | u16 rectCount | u16 fbWidth | u16 fbHeight
  *   | rectCount × (u16 x, u16 y, u16 w, u16 h) | 依次为每个矩形的 RGBA8888 像素
  * 任一字段越界、或像素总长与矩形声明不符，都当作坏帧丢弃。
  */
 function parseFrame(data: Uint8Array): ParsedFrame | null {
   if (data.length < FRAME_HEADER_SIZE) return null;
   const dv = new DataView(data.buffer, data.byteOffset, data.byteLength);
-  if (dv.getUint32(0, true) !== MAGIC) return null;
+  const magic = dv.getUint32(0, true);
+  if (magic !== MAGIC && magic !== MAGIC_V1) return null;
   const frameId = dv.getUint16(4, true);
   const rectCount = dv.getUint16(6, true);
   const fbWidth = dv.getUint16(8, true);
@@ -138,15 +151,15 @@ export class SessionWsClient {
   }
 
   private async processBinary(buf: ArrayBuffer): Promise<void> {
-    let data: Uint8Array;
     try {
-      data = await inflate(new Uint8Array(buf));
+      // 消息本身以 'OVF2' 开头：没压缩的帧，直接解析；其余是 zlib 压缩的
+      const message = new Uint8Array(buf);
+      const data = isMagic(message, MAGIC) ? message : await inflate(message);
+      const frame = parseFrame(data);
+      if (frame) this.handlers.onFrame(frame);
     } catch {
       this.handlers.onTransportError('画面帧解压失败');
-      return;
     }
-    const frame = parseFrame(data);
-    if (frame) this.handlers.onFrame(frame);
   }
 
   close(): void {
@@ -193,7 +206,7 @@ export class SessionWsClient {
     this.sendBinary(buf);
   }
 
-  /** 0x03 帧确认 [u8 0x03][u16 frameId]（渲染完成后回执，用于流控与帧率统计） */
+  /** 0x03 帧确认 [u8 0x03][u16 frameId]（渲染完成后回执）。后端等回执到了才发下一帧，必须每帧都回 */
   sendFrameAck(frameId: number): void {
     const buf = new Uint8Array(3);
     const dv = new DataView(buf.buffer);

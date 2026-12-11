@@ -569,24 +569,64 @@ class DemoSession:
         return bytes([1 if reset else 0]) + compact_length(len(z)) + z
 
     def encode_zrle(self, region: np.ndarray) -> bytes:
+        """逐块挑一种编码。真实服务端（TigerVNC 等）就是在这几种块类型里选最小的那个，
+        所以解码端的快慢主要取决于调色板块和游程块——演示服务端也要发这几种，联调和基准才有代表性。"""
         height, width = region.shape[:2]
         out = bytearray()
         for ty in range(0, height, TILE):
             th = min(TILE, height - ty)
             for tx in range(0, width, TILE):
                 tw = min(TILE, width - tx)
-                tile = region[ty : ty + th, tx : tx + tw]
-                if (tile == tile[0, 0]).all():
-                    out += b"\x01" + self.cpixel(tile[0, 0])  # 调色板只有一种颜色：整块纯色，没有后续数据
-                else:
-                    out += b"\x00" + self.cpixels(tile)
+                out += self.encode_zrle_tile(region[ty : ty + th, tx : tx + tw])
         z = self.zrle.compress(bytes(out)) + self.zrle.flush(zlib.Z_SYNC_FLUSH)
         return struct.pack(">I", len(z)) + z
+
+    def encode_zrle_tile(self, tile: np.ndarray) -> bytes:
+        """一个不超过 64×64 的块：纯色 / 调色板游程 / 打包的调色板索引 / 原始像素。
+        块头的最高位是游程标志，低 7 位是调色板大小（0 = 后面直接是原始像素）。"""
+        th, tw = tile.shape[:2]
+        count = th * tw
+        if (tile == tile[0, 0]).all():
+            return b"\x01" + self.cpixel(tile[0, 0])  # 纯色，没有后续数据
+        # 按整个像素（4 字节当成一个数）数颜色
+        packed = np.ascontiguousarray(tile).reshape(-1, 4).view("<u4").reshape(-1)
+        colors, indexes = np.unique(packed, return_inverse=True)
+        # 颜色数上限取 127：块头里调色板大小只占 7 位，128 写进去就和「不带调色板的游程」撞了。
+        # 颜色太多时调色板本身就不划算，直接发原始像素
+        if len(colors) > 127 or (len(colors) > 16 and len(colors) * 3 >= count):
+            return b"\x00" + self.cpixels(tile)
+        palette = b"".join(self.cpixel(color) for color in colors.view(np.uint8).reshape(-1, 4))
+        flat = indexes.astype(np.uint8).reshape(-1)
+        # 每段游程的起点：开头一个，加上每个「像素值和前一个不一样」的位置（游程可以跨行）
+        starts = np.concatenate(([0], np.flatnonzero(flat[1:] != flat[:-1]) + 1))
+        if len(starts) <= count // 4:
+            lengths = np.diff(np.append(starts, count))
+            out = bytearray([0x80 | len(colors)]) + palette
+            for start, length in zip(starts.tolist(), lengths.tolist()):
+                index = int(flat[start])
+                if length == 1:
+                    out.append(index)
+                else:
+                    out.append(0x80 | index)
+                    rest = length - 1
+                    out += b"\xff" * (rest // 255) + bytes([rest % 255])
+            return bytes(out)
+        bits = 1 if len(colors) <= 2 else 2 if len(colors) <= 4 else 4 if len(colors) <= 16 else 8
+        return bytes([len(colors)]) + palette + pack_indexes(flat.reshape(th, tw), bits)
 
     def cpixels(self, tile: np.ndarray) -> bytes:
         if self.pf.uses_cpixel:
             return tile[:, :, [2, 1, 0]].tobytes()
         return self.pixels(tile)
+
+
+def pack_indexes(indexes: np.ndarray, bits: int) -> bytes:
+    """ZRLE 打包的调色板索引：高位在前，每行从新的字节开始（和客户端 _packed_indexes 相对）。"""
+    if bits == 8:
+        return indexes.tobytes()
+    weights = (1 << np.arange(bits - 1, -1, -1)).astype(np.uint8)
+    expanded = (indexes[:, :, None] & weights) != 0
+    return np.packbits(expanded.reshape(indexes.shape[0], -1), axis=1).tobytes()
 
 
 def compact_length(n: int) -> bytes:

@@ -481,6 +481,26 @@ export class App {
   }
 
   /**
+   * 和 click 一样，但鼠标先移过去，等悬停状态落实了再按下去。用在悬停弹出的菜单这类地方。
+   *
+   * 浏览器会把 mouseenter / mouseleave 推迟到布局稳定之后才派发，悬停菜单靠它们维持和收起。
+   * 「移到菜单项上」和「点它」挨得太近的话，mouseenter 可能落在 click 之后：菜单刚被这次点击收起，
+   * 又被迟到的 mouseenter 重新打开——选中的那一项生效了，菜单却还开着，紧接着的按键就被当成「菜单开着」留给应用。
+   * 人做不到在同一帧里既移到又点下去，测试也不该这么点。等不到（有的环境里合成的事件不算 :hover）也照常点。
+   */
+  async clickSettled(selector, opts = {}) {
+    const hit = await this.stableHit(selector, opts);
+    await this.input('Input.dispatchMouseEvent', { type: 'mouseMoved', x: hit.x, y: hit.y, button: 'none', buttons: 0 });
+    await this.waitFor((seq) => !!document.querySelector(`[data-e2e-hit="${seq}"]:hover`), { timeout: 500, interval: 20, label: '悬停状态落实' }, hit.seq).catch(
+      () => undefined,
+    );
+    await this.eval(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    await this.input('Input.dispatchMouseEvent', { type: 'mousePressed', x: hit.x, y: hit.y, button: 'left', buttons: 1, clickCount: 1 });
+    await this.input('Input.dispatchMouseEvent', { type: 'mouseReleased', x: hit.x, y: hit.y, button: 'left', buttons: 0, clickCount: 1 });
+    return hit;
+  }
+
+  /**
    * 悬停打开一个菜单，再点其中一项。悬停菜单靠鼠标停在上面维持：机器很忙时偶尔没弹出，或者刚弹出就被别的动静收起。
    * 点不到就先把鼠标挪到画面中间、再悬停一次（真人也是这么做的）；几次都不行才报最后一次的错。
    */
@@ -492,7 +512,7 @@ export class App {
       if (attempt > 0) await this.moveTo(away.x, away.y);
       await this.hover(trigger, triggerOpts);
       try {
-        return await this.click(option, { ...optionOpts, timeout: 2500 });
+        return await this.clickSettled(option, { ...optionOpts, timeout: 2500 });
       } catch (err) {
         lastError = err;
       }

@@ -1,14 +1,15 @@
 {
   "name": "OpenVNCForMe",
   "version": "0.2.0",
-  "sourceCommit": "f40e522ef1dbb0de52031b8a9213a73cd81958e4",
+  "sourceCommit": "5c0749a61931fecaeb1767377ed2f0b322750745",
   "platforms": {
     "macos": "macOS",
     "windows": "Windows",
     "helper": "远程助手"
   },
   "counts": {
-    "helper": 4
+    "helper": 4,
+    "macos": 5
   },
   "files": [
     {
@@ -46,6 +47,51 @@
       "size": 2680948,
       "sha256": "9925476d4ac809d3f041c8d3f628dddfdd4520a7bfd4631bc1ec48a583926542",
       "builtAt": "2026-12-11T15:33:16.039Z"
+    },
+    {
+      "path": "macos/latest-mac.yml",
+      "platform": "macos",
+      "arch": null,
+      "kind": "update-meta",
+      "size": 524,
+      "sha256": "b7efad6a60f4f8d8aada4c704519d168f2003a5b22da0ec44f43c0378fa616af",
+      "builtAt": "2026-12-11T15:58:32.452Z"
+    },
+    {
+      "path": "macos/OpenVNCForMe-0.2.0-arm64-mac.dmg",
+      "platform": "macos",
+      "arch": "arm64",
+      "kind": "installer",
+      "size": 171326412,
+      "sha256": "bc524fdf524e2d0446e4baa28711e60f4e7d9a202db514981c2420f0c2096c8c",
+      "builtAt": "2026-12-11T15:57:54.012Z"
+    },
+    {
+      "path": "macos/OpenVNCForMe-0.2.0-arm64-mac.dmg.blockmap",
+      "platform": "macos",
+      "arch": "arm64",
+      "kind": "update-meta",
+      "size": 181954,
+      "sha256": "6e5dc6192053e07e15208fab5f779230ac6895c46b9d8ee3093238b1a78fe2bf",
+      "builtAt": "2026-12-11T15:58:02.841Z"
+    },
+    {
+      "path": "macos/OpenVNCForMe-0.2.0-arm64-mac.zip",
+      "platform": "macos",
+      "arch": "arm64",
+      "kind": "update",
+      "size": 165907187,
+      "sha256": "4e1a26b04b811cb2086f60be4b1f157e0f96f0714c93d923d8a64f82ff952ac7",
+      "builtAt": "2026-12-11T15:58:26.873Z"
+    },
+    {
+      "path": "macos/OpenVNCForMe-0.2.0-arm64-mac.zip.blockmap",
+      "platform": "macos",
+      "arch": "arm64",
+      "kind": "update-meta",
+      "size": 175528,
+      "sha256": "bfc7ba985c60cecf171e4e4432441bb09eb1a1dd5a7c79ae93aab5ed5a49785e",
+      "builtAt": "2026-12-11T15:58:32.447Z"
     }
   ]
 }

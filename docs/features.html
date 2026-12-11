@@ -30,7 +30,8 @@
         <div class="dg-row">
           <div class="dg-box dg-c-violet"><b>多标签 &amp; 分屏</b><span>Tab / 2x2 监控墙 / 独立窗口</span></div>
           <div class="dg-box dg-c-violet"><b>画质与显示</b><span>自适应帧率 / 多屏切换 / 缩放</span></div>
-          <div class="dg-box dg-c-violet"><b>输入与控制</b><span>键位映射 / 组合键 / 只读观察</span></div>
+          <div class="dg-box dg-c-violet"><b>输入与控制</b><span>键位映射 / 键盘直通 / 只读观察</span></div>
+          <div class="dg-box dg-c-violet"><b>沉浸式全屏</b><span>F11 / 悬浮工具条</span></div>
         </div>
       </div>
     </div>
@@ -38,7 +39,7 @@
       <div class="dg-tag dg-t-green">效率协作</div>
       <div class="dg-layer-body">
         <div class="dg-row">
-          <div class="dg-box dg-c-green"><b>剪贴板同步</b><span>双向文本 / UTF-8&amp;GBK 适配</span></div>
+          <div class="dg-box dg-c-green"><b>剪贴板同步</b><span>双向文字 / 跨系统文件</span></div>
           <div class="dg-box dg-c-green"><b>文件传输</b><span>SFTP / UltraVNC 拖拽传文件</span></div>
           <div class="dg-box dg-c-green"><b>录制与标注</b><span>截图 / MP4 录屏 / 屏幕画笔</span></div>
         </div>
@@ -71,6 +72,8 @@
     <li><strong>标签独立成窗（Tear-off）</strong>：将任意会话标签拖出主窗口，变成独立原生窗口，方便在双显示器上同时操作多台机器。</li>
     <li><strong>分屏监控墙模式</strong>：支持 <code>1x2</code>、<code>2x2</code>、<code>3x3</code> 网格同屏预览，自动切换为低帧率省带宽模式，点击任意画面即可放大接管控制，非常适合机房巡检。</li>
     <li><strong>断线自动重连</strong>：网络抖动时展示柔和的悬浮重连提示条，按指数退避策略自动重连（可配置重试次数与间隔），无需手动关闭标签。</li>
+    <li><strong>沉浸式全屏</strong>（0.2.0 改进）：<kbd>F11</kbd> 或工具条上的「全屏」，整个屏幕只有远程桌面，标题栏、标签栏都不见；工具条和底部的状态条悬浮在画面上，鼠标停住几秒后自动隐藏、动一下再出现，也可以钉住。开着两个以上标签时工具条上有「会话 ▾」，不用退出全屏就能切换。macOS 上 <kbd>F11</kbd> 默认被系统的「显示桌面」占着，要先在「系统设置 → 键盘 → 键盘快捷键 → 调度中心」里关掉才生效；<kbd>⌃⌘F</kbd> 随时可用。</li>
+    <li><strong>滚轮速度</strong>（0.2.0 新增）：设置里可选 1–10 倍。滚轮事件按滚动幅度换算成格数发给远程，普通鼠标滚一格还是一格；调高倍速后触控板和快速滚动会滚得更远。</li>
   </ul>
 
   <h2>三、画面渲染、编码与多显示器</h2>
@@ -108,12 +111,14 @@
     <li><strong>系统组合键快捷菜单</strong>：一键发送本地系统会拦截的组合键，包括 <code>Ctrl + Alt + Del</code>、<code>Win + L</code>（锁屏）、<code>Win + R</code>、<code>Alt + Tab</code>、<code>Alt + F4</code>、<code>Ctrl + Shift + Esc</code>、<code>Cmd + Space</code>，并支持用户自定义常用宏组合键。</li>
     <li><strong>本地/远程光标模式</strong>：支持「远程原生光标」「本地点状光标」「双光标」三种模式，解决高延迟网络下鼠标拖影问题。</li>
     <li><strong>只读观察模式（View-Only）</strong>：一键锁定键盘鼠标输入，防止演示、巡检或远程协助时误操作生产环境。</li>
-    <li><strong>中文输入法友好</strong>：支持直接粘贴中文文本、以及「本地输入法框发送」辅助工具，解决部分老旧 VNC 服务端无法直接响应中文 IME 的痛点。</li>
+    <li><strong>键盘直通</strong>（0.2.0 起是默认做法）：按键原样发到远程，中文用<strong>远程自己的输入法</strong>输入（本机输入法不参与，不会出现本地拼好一半的字）。点过工具条、选过菜单之后按键照样进远程；焦点在输入框、弹层、侧边面板上时不外发。</li>
+    <li><strong>发送中文文本（备用）</strong>：原来的「中文输入」小框，只在远程没有中文输入法时用：在本地小框里打好一段文字，逐字敲进远程。</li>
   </ul>
 
   <h2>五、剪贴板与文件传输</h2>
   <ul>
-    <li><strong>双向剪贴板同步</strong>：支持自动双向同步（可单向设为「仅发送」「仅接收」或「禁用」），自动处理 UTF-8 与 Latin-1/GBK 编码转换，避免中文乱码。</li>
+    <li><strong>双向剪贴板同步</strong>：支持自动双向同步（可单向设为「仅发送」「仅接收」或「禁用」），自动处理 UTF-8 与 Latin-1/GBK 编码转换，避免中文乱码。0.2.0 起复制后不到一秒就发到每个远程（原来是 2 秒左右）。</li>
+    <li><strong>跨系统文件剪贴板</strong>（0.2.0 新增）：在 Mac 上复制文件或文件夹，到 Windows 远程桌面里直接粘贴；反过来也一样。靠被控机上的「OpenVNCForMe 助手」，配对一次之后全自动，不用再开任何功能。详见 <a href="clipboard-helper.html">跨系统剪贴板与远程助手</a>。</li>
     <li><strong>双通道文件传输</strong>：
       <ul>
         <li><strong>SFTP 通道（推荐）</strong>：当连接配置了 SSH 隧道或独立 SSH 凭据时，内置左右双栏文件管理器，支持拖拽上传/下载、断点续传、批量传输队列与进度条。</li>
@@ -142,10 +147,11 @@
     <li><strong>多格式导入导出</strong>：支持导入标准 <code>.vnc</code> 配置文件、Remmina 配置、CSV 批量主机表；支持将全部连接加密导出为 <code>.ovnc</code> 备份包，方便多台电脑间通过网盘/Git 同步。</li>
     <li><strong>系统托盘与开机自启</strong>：最小化到系统托盘（Windows 任务栏 / macOS 菜单栏），托盘菜单直接展示「最近连接」与「收藏主机」，一键直连。</li>
     <li><strong>操作与连接日志</strong>：内置可视化日志面板，按会话记录连接耗时、断开原因、文件传输记录，支持一键导出诊断包便于排障。</li>
+    <li><strong>版本号只有一个地方写</strong>（0.2.0 新增）：<code>code/release.config.jsonc</code> 带注释，版本号、发布说明、发布目录、打哪些平台都在这里；构建时自动同步到应用、后端、界面各处，测试里核对一致性。发布产物按版本号放进 <code>releases/&lt;版本&gt;/&lt;平台&gt;/</code>。详见 <a href="packaging.html">跨平台打包与发布</a>。</li>
   </ul>
 
   <div class="callout note">
-<strong>实现说明（与设计的出入）</strong>本页写的是设计目标。截至 2026-12-10，下面这些设计点还没有实现，其余功能都已有代码并经过端到端实测：
+<strong>实现说明（与设计的出入）</strong>本页写的是设计目标。截至 2026-12-11（0.2.0），下面这些设计点还没有实现；其余功能都已有代码，大部分经过端到端实测——0.2.0 新增的几项里，全屏、滚轮速度、键盘直通、文字剪贴板、文件剪贴板都过了自动化，但<strong>用真实的中文输入法在远程打字</strong>、<strong>Windows 上的文件剪贴板</strong>、<strong>套着远程桌面的整条链路</strong>还没有在真实环境里试过。
 <ul style="margin: 8px 0 0">
   <li>多标签的<strong>独立窗口</strong>（把标签撕出来）、<strong>多显示器切换</strong>、<strong>自定义缩放比例</strong>（目前是自适应、1:1、铺满三档）。</li>
   <li>光标只做了「显示本机光标」和「隐藏」（隐藏后看远程画面里画出来的光标）；远程光标形状同步、本地点状光标、双光标没有做。</li>

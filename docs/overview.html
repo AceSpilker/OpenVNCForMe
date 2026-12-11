@@ -76,7 +76,8 @@
   <ul>
     <li><strong>中国版原生体验</strong>：全中文术语与提示、符合国内运维习惯的连接卡片/列表双视图、内置中英文输入法状态提示、支持 GBK/UTF-8 剪贴板编码自动识别。</li>
     <li><strong>浅色但不单调的视觉美学</strong>：摒弃传统运维工具的沉闷灰黑或刺眼纯白，采用晴空青蓝主色 + 翡翠绿/琥珀橙/薰衣草紫/珊瑚红语义色系统，让在线状态、环境标签（生产/测试/开发）、协议类型一目了然。</li>
-    <li><strong>前后端清晰解耦</strong>：Python 专注 RFB 协议解析、加密认证、SSH 隧道、SFTP 文件传输与局域网扫描；Vue 3 专注高帧率 Canvas/WebGL 渲染与流畅交互；Electron 提供原生窗口、全局快捷键捕获、系统托盘与钥匙串加密。</li>
+    <li><strong>前后端清晰解耦</strong>：Python 专注 RFB 协议解析、加密认证、SSH 隧道、SFTP 文件传输与局域网扫描；Vue 3 专注高帧率 Canvas 渲染与流畅交互；Electron 提供原生窗口、全局快捷键捕获、系统托盘与钥匙串加密。</li>
+    <li><strong>像在同一台电脑上复制粘贴</strong>（0.2.0）：文字走 VNC 协议自己的剪贴板，复制后不到一秒就到远程；文件靠被控机上一个很小的「OpenVNCForMe 助手」，配对一次之后，在这边复制文件、到那边直接粘贴，Mac 和 Windows 互不相妨。见 <a href="clipboard-helper.html">跨系统剪贴板与远程助手</a>。</li>
     <li><strong>开箱即用的跨平台分发</strong>：后端 Python 通过侧车（Sidecar）打包进安装包，用户安装后无需手动配置 Python 环境，真正双击即用。</li>
   </ul>
 

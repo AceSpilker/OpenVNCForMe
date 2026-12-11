@@ -33,7 +33,8 @@
         <div class="dg-row">
           <div class="dg-box dg-c-violet"><b>Vue 3 + TypeScript</b><span>Pinia 状态 / Element Plus 定制主题</span></div>
           <div class="dg-box dg-c-violet"><b>VNC 渲染引擎</b><span>Canvas 2D 脏矩形绘制</span></div>
-          <div class="dg-box dg-c-violet"><b>输入与剪贴板</b><span>键位映射 / IME 辅助 / 文件拖拽</span></div>
+          <div class="dg-box dg-c-violet"><b>输入与剪贴板</b><span>键位映射 / 键盘直通 / 文字剪贴板</span></div>
+          <div class="dg-box dg-c-violet"><b>文件剪贴板胶囊</b><span>配对 / 进度 / 重试</span></div>
         </div>
       </div>
     </div>
@@ -47,9 +48,12 @@
           <div class="dg-box dg-c-green"><b>FastAPI + Uvicorn</b><span>异步 REST / WebSocket 网关</span></div>
           <div class="dg-box dg-c-green"><b>RFB 3.8 协议引擎</b><span>asyncio / Tight / ZRLE / ARD / TLS</span></div>
           <div class="dg-box dg-c-green"><b>SSH &amp; SFTP 服务</b><span>asyncssh 跳板隧道 / 文件传输</span></div>
+          <div class="dg-box dg-c-green"><b>文件剪贴板服务</b><span>本机桥接 ⇄ 被控机助手</span></div>
         </div>
       </div>
     </div>
+
+    <div class="dg-v"><i>标准输入输出上的行协议（本机助手 bridge）· TLS 1.3 + 帧（被控机上的助手 serve）</i></div>
 
     <div class="dg-v"><i>本地持久化与网络探测</i></div>
 
@@ -108,45 +112,63 @@
   <ol>
     <li><strong>动态端口与一次性 Token</strong>：Electron 主进程启动时生成 32 字节随机 <code>APP_TOKEN</code>，通过环境变量传给 Python 侧车进程；Python 仅监听 <code>127.0.0.1:0</code>（随机可用端口），并在 stdout 输出就绪 JSON <code>{"port": 54321, "status": "ready"}</code>。</li>
     <li><strong>鉴权隔离</strong>：前端所有 REST 请求必须在 Header 携带 <code>X-App-Token</code>，会话与文件传输的 WebSocket 在地址参数里带同一个令牌，防止本机其他网页或恶意进程越权调用本地服务。</li>
-    <li><strong>二进制帧协议</strong>：远程桌面画面通过独立 WebSocket 通道 <code>/ws/session/{session_id}</code> 传输自定义轻量二进制帧，避免 Base64 膨胀带来的 33% 带宽与 CPU 损耗。后端 → 前端每帧带 12 字节帧头（魔数 4 字节、帧号 2、矩形数 2、帧缓冲宽 2、高 2），后面是每个矩形的 8 字节头（x、y、宽、高）与压缩后的像素数据；前端 → 后端是 1 字节消息类型加负载：<code>0x01</code> 键盘、<code>0x02</code> 指针、<code>0x03</code> 帧确认、<code>0x05</code> 剪贴板。</li>
+    <li><strong>二进制帧协议</strong>：远程桌面画面通过独立 WebSocket 通道 <code>/ws/session/{session_id}</code> 传输自定义轻量二进制帧，避免 Base64 膨胀带来的 33% 带宽与 CPU 损耗。后端 → 前端每帧带 12 字节帧头（魔数 4 字节、帧号 2、矩形数 2、帧缓冲宽 2、高 2），后面是每个矩形的 8 字节头（x、y、宽、高）与像素数据。帧以 <code>OVF2</code> 开头的是<strong>没压缩</strong>的小帧，其余是 zlib 压缩过的（解压后以 <code>OVF2</code> 开头；旧后端的 <code>OVF1</code> 也认得）。前端 → 后端是 1 字节消息类型加负载：<code>0x01</code> 键盘、<code>0x02</code> 指针、<code>0x03</code> 帧确认、<code>0x05</code> 剪贴板。</li>
+    <li><strong>后端 ↔ 本机的助手桥接</strong>：后端把应用包里的 <code>openvnc-helper bridge</code> 当子进程启动（开发 / 测试时可以用环境变量换成一个假桥接），用它的标准输入输出说话，每行一条 JSON。整个后端只有这一个桥接进程——本机的系统剪贴板只有一份，所有会话共用。它报「本机剪贴板里的文件变了」，每个配对过的会话各自把文件传给对方的助手。</li>
+    <li><strong>后端 ↔ 被控机上的助手</strong>：每个会话一条 TLS 1.3 连接（经 SSH 隧道连的主机跟着隧道走），上面是「1 字节类型 + 4 字节长度 + 内容」的帧。证书是助手自签的，不按证书链验证，而是核对指纹（配对码的前 16 位）。详见 <a href="clipboard-helper.html">跨系统剪贴板与远程助手</a>。</li>
+    <li><strong>版本号</strong>：只在 <code>code/release.config.jsonc</code> 里写一处。<code>shared/version.ts</code> 和 <code>backend/app/_version.py</code> 是构建前自动生成的，照样提交进仓库；测试里有 <code>npm run version:check</code> 核对各处一致。</li>
   </ol>
 
   <h2>项目目录结构（实际）</h2>
-  <p>全部代码在仓库根目录的 <code>code/</code> 下；<code>package.json</code> 与 <code>.npmrc</code> 在 <code>code/</code> 里，CI 工作流在仓库根的 <code>.github/workflows/</code>。</p>
+  <p>全部代码在仓库根目录的 <code>code/</code> 下；<code>package.json</code> 与 <code>.npmrc</code> 在 <code>code/</code> 里，CI 工作流在仓库根的 <code>.github/workflows/</code>。打包的成果物在仓库根的 <code>releases/&lt;版本&gt;/</code> 下（约定见 <a href="packaging.html">跨平台打包与发布</a>）。</p>
   <pre><code>OpenVNCForMe/
-├── docs/                      # 项目文档中心
-├── .github/workflows/build.yml # 两阶段构建：各架构出引擎 → 汇总打包 → 冒烟 → 发布
+├── docs/                        # 项目文档中心
+├── releases/                    # 打包的成果物：releases/&lt;版本&gt;/&lt;平台&gt;/，顶层放清单（manifest.json、SHA256SUMS.txt）
+│   └── README.md                # 目录约定，哪些进 Git、哪些发布到 GitHub Releases
+├── .github/workflows/build.yml  # 云端构建：打 v* 标签或手动触发时才运行，不随推送启动
 └── code/
-    ├── package.json           # 全部 npm 脚本（开发、测试、构建、打包、冒烟）
-    ├── scripts/               # dev / run-tests / build-engine / dist / smoke / make-icons
-    ├── e2e/                   # 端到端实测：真实启动应用，在界面里敲键盘、点鼠标（npm run e2e）
-    │   ├── run.mjs            # 入口：起测试服务端和应用，按顺序跑 cases/ 下的用例
-    │   ├── lib.mjs            # 测试驱动：调试协议通道、键盘鼠标、文件选择、系统对话框替身
-    │   ├── helpers.mjs        # 建连接、开会话、等提示条等常用步骤
-    │   └── cases/             # 用例，按文件名顺序执行
-    ├── shared/                # 前后端共享的 TypeScript 契约（protocol.ts、rest.ts）
-    ├── electron/              # Electron 桌面壳
-    │   ├── main/              # 主进程：窗口、托盘、侧车管理、系统钥匙串、自动更新
-    │   ├── preload/           # 预加载桥（window.ovnc）
-    │   └── builder/           # electron-builder 配置与图标
-    ├── frontend/src/          # Vue 3 + Vite + Pinia 前端
-    │   ├── components/        # 连接中心、会话视图、分屏墙、设置、各类对话框与抽屉
-    │   ├── stores/            # Pinia 状态
-    │   ├── vnc/               # 画布、键位映射、剪贴板同步
-    │   ├── api/               # REST 与会话 WebSocket 客户端
-    │   ├── services/          # 文件保存、钥匙串
-    │   └── styles/            # 晴空浅色系 Design Tokens
-    └── backend/               # Python 后端
-        ├── app/api/           # FastAPI 路由与 WebSocket 端点
-        ├── app/rfb/           # RFB 协议引擎：认证、各编码解码器、像素格式
-        ├── app/services/      # 会话流、SSH 隧道、SFTP、局域网扫描与唤醒、备份
-        ├── app/storage/       # SQLite 存储与主密码校验
-        ├── app/main.py        # 侧车入口
-        ├── tests/             # pytest 测试与演示服务端共用的假主机
-        └── tools/             # 测试用服务端（只监听本机）
-            ├── demo_server.py # 演示 VNC 服务端：联调、冒烟、端到端都用它出画面
-            ├── fake_ssh.py    # SSH / SFTP 假主机：密码或私钥登录、端口转发，可当多跳里的任何一跳
-            └── mdns_probe.py  # 不依赖应用后端，看一眼当前网络里有没有设备在广播 _rfb._tcp（端到端测试用）</code></pre>
+    ├── package.json             # 全部 npm 脚本（开发、测试、构建、打包、冒烟）
+    ├── release.config.jsonc     # 版本号、发布说明、发布目录、目标平台：整个项目唯一写版本号的地方
+    ├── scripts/
+    │   ├── dev.mjs / run-tests.mjs / make-icons.py
+    │   ├── build-engine.mjs     # 把 Python 后端打成 openvnc-engine（各架构）
+    │   ├── build-helper.mjs     # 交叉编译四个平台的远程助手，打 zip，更新清单
+    │   ├── release-config.mjs   # 读配置；--write 把版本号同步到各处，--check 只核对
+    │   ├── release-manifest.mjs # 生成 releases/&lt;版本&gt;/manifest.json 和 SHA256SUMS.txt
+    │   ├── dist.mjs             # 打包：先核对引擎和助手 → electron-builder → 收进 releases/&lt;版本&gt;/&lt;平台&gt;/
+    │   ├── smoke.mjs            # 冒烟：起打包好的引擎 / 应用，确认能连、能出画面
+    │   └── publish-release.mjs  # 把某个版本目录上传成 GitHub Release（只在明确要发布时运行）
+    ├── e2e/                     # 端到端实测：真实启动应用，在界面里敲键盘、点鼠标（npm run e2e）
+    │   ├── run.mjs              # 入口：起测试服务端和应用，按顺序跑 cases/ 下的用例
+    │   ├── lib.mjs              # 测试驱动：调试协议通道、键盘鼠标、文件选择、系统对话框替身
+    │   ├── helpers.mjs          # 建连接、开会话、等提示条等常用步骤
+    │   └── cases/               # 用例，按文件名顺序执行（文件剪贴板的用例两头都用假的，不碰真实剪贴板）
+    ├── shared/                  # 前后端共享的 TypeScript 契约（protocol.ts、electron.ts）和自动生成的 version.ts
+    ├── electron/                # Electron 桌面壳
+    │   ├── main/                # 主进程：窗口、托盘、侧车管理、系统钥匙串、自动更新
+    │   ├── preload/             # 预加载桥（window.ovnc）
+    │   └── builder/             # electron-builder 配置与图标（助手作为额外资源打进应用包）
+    ├── frontend/src/            # Vue 3 + Vite + Pinia 前端
+    │   ├── components/          # 连接中心、会话视图、分屏墙、设置、各类对话框与抽屉、文件剪贴板胶囊
+    │   ├── stores/              # Pinia 状态
+    │   ├── vnc/                 # 画布、键位映射、键盘直通、文字剪贴板同步
+    │   ├── api/                 # REST 与会话 WebSocket 客户端
+    │   ├── services/            # 文件保存、钥匙串
+    │   └── styles/              # 晴空浅色系 Design Tokens
+    ├── helper/                  # 远程助手（Go，只用标准库）：被控机上的 serve、本机的 bridge，一个程序两种角色
+    └── backend/                 # Python 后端
+        ├── app/api/             # FastAPI 路由与 WebSocket 端点
+        ├── app/rfb/             # RFB 协议引擎：认证、各编码解码器、像素格式
+        ├── app/helper/          # 助手协议客户端（TLS + 帧）、本机桥接进程（行协议）
+        ├── app/services/        # 会话流、SSH 隧道、SFTP、文件剪贴板、局域网扫描与唤醒、备份
+        ├── app/storage/         # SQLite 存储与主密码校验
+        ├── app/_version.py      # 自动生成的版本号
+        ├── app/main.py          # 侧车入口
+        ├── tests/               # pytest 测试，以及假主机、假助手（fake_helper.py）、假桥接（fake_bridge.py）
+        └── tools/               # 测试用服务端（只监听本机）
+            ├── demo_server.py   # 演示 VNC 服务端：联调、冒烟、端到端都用它出画面
+            ├── fake_ssh.py      # SSH / SFTP 假主机：密码或私钥登录、端口转发，可当多跳里的任何一跳
+            ├── frame_bench.py   # 画面流水线的基准：改前改后在同一条件下比帧率
+            └── mdns_probe.py    # 不依赖应用后端，看一眼当前网络里有没有设备在广播 _rfb._tcp（端到端测试用）</code></pre>
 
   <h2>核心数据模型（SQLite）</h2>
   <table>
@@ -155,16 +177,16 @@
     </thead>
     <tbody>
       <tr><td><code>groups</code></td><td><code>id, parent_id, name, color, sort_order</code></td><td>多级分组树管理</td></tr>
-      <tr><td><code>connections</code></td><td><code>id, name, host, port, group_id, os, env, auth, username, encoding, ssh_*, favorite, tags, mac, trusted_fingerprint, note, last_connected</code></td><td>主机连接配置。<strong>不存密码</strong>：VNC 密码与 SSH 口令只保存在系统钥匙串里</td></tr>
+      <tr><td><code>connections</code></td><td><code>id, name, host, port, group_id, os, env, auth, username, encoding, ssh_*, helper_port, helper_fingerprint, favorite, tags, mac, trusted_fingerprint, note, last_connected</code></td><td>主机连接配置。<strong>不存密码</strong>：VNC 密码、SSH 口令、远程助手的设备令牌只保存在系统钥匙串里。<code>helper_port</code> 是那台电脑上助手的端口（默认 15900），<code>helper_fingerprint</code> 是配对时记下的助手证书指纹（每次连接都核对；不进备份）</td></tr>
       <tr><td><code>templates</code></td><td><code>id, name, description, config</code></td><td>连接模板库</td></tr>
       <tr><td><code>audit</code></td><td><code>id, time, type, target, detail</code></td><td>审计日志：连接、修改、文件传输等操作记录</td></tr>
-      <tr><td><code>settings</code></td><td><code>key, value</code></td><td>全局偏好、快捷键、宏、键位映射</td></tr>
+      <tr><td><code>settings</code></td><td><code>key, value</code></td><td>全局偏好（含滚轮速度、剪贴板同步方向、下载目录）、快捷键、宏、键位映射</td></tr>
       <tr><td><code>master_password</code></td><td><code>id, hash</code></td><td>主密码的 scrypt 哈希（固定单行，不存明文）</td></tr>
     </tbody>
   </table>
 
   <div class="callout note">
-<strong>实现说明（与初稿的出入）</strong>桌面壳实际使用 Electron 45，组件库是 Element Plus，画面用 Canvas 2D 按变化矩形逐块绘制（没有用 WebGL）。本地服务只监听 <code>127.0.0.1</code> 的随机端口，每次启动生成随机令牌，前端通过 <code>X-App-Token</code> 请求头访问。前后端之间：控制面走 REST（<code>/api/…</code>），会话画面走 WebSocket，每帧带 12 字节的帧头（魔数 4、帧号 2、矩形数 2、宽 2、高 2）。文件传输的上传下载走 HTTP 流，目录列表与小文件操作走 WebSocket。密码等机密由前端通过系统钥匙串（Electron safeStorage）存取，不进数据库；后端只在建立会话时临时用到，不落盘。</div>
+<strong>实现说明（与初稿的出入）</strong>桌面壳实际使用 Electron 45，组件库是 Element Plus，画面用 Canvas 2D 按变化矩形逐块绘制（没有用 WebGL）。本地服务只监听 <code>127.0.0.1</code> 的随机端口，每次启动生成随机令牌，前端通过 <code>X-App-Token</code> 请求头访问。前后端之间：控制面走 REST（<code>/api/…</code>），会话画面走 WebSocket，每帧带 12 字节的帧头（魔数 4、帧号 2、矩形数 2、宽 2、高 2）。文件传输的上传下载走 HTTP 流，目录列表与小文件操作走 WebSocket。密码等机密由前端通过系统钥匙串（Electron safeStorage）存取，不进数据库；后端只在建立会话时临时用到，不落盘。远程助手的设备令牌同理：桌面版存进系统钥匙串，每次开会话时由界面交给后端，后端只在内存里持有。后端启动时另外带起一个本机的助手桥接进程（<code>openvnc-helper bridge</code>）负责读写本机的系统剪贴板。</div>
 
 
 </main>

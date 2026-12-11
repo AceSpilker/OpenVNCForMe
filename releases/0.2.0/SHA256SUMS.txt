@@ -2,3 +2,8 @@
 efb06da0a1fcffe52c75a044b2914d801e45a92f1386db73abdd35a1a9b7a411  helper/OpenVNCForMe-Helper-0.2.0-macos-x64.zip
 b2edf94f78adeb472004cb772682984f8cbfab978987098b76fa25fbec5f25b7  helper/OpenVNCForMe-Helper-0.2.0-windows-arm64.zip
 9925476d4ac809d3f041c8d3f628dddfdd4520a7bfd4631bc1ec48a583926542  helper/OpenVNCForMe-Helper-0.2.0-windows-x64.zip
+b7efad6a60f4f8d8aada4c704519d168f2003a5b22da0ec44f43c0378fa616af  macos/latest-mac.yml
+bc524fdf524e2d0446e4baa28711e60f4e7d9a202db514981c2420f0c2096c8c  macos/OpenVNCForMe-0.2.0-arm64-mac.dmg
+6e5dc6192053e07e15208fab5f779230ac6895c46b9d8ee3093238b1a78fe2bf  macos/OpenVNCForMe-0.2.0-arm64-mac.dmg.blockmap
+4e1a26b04b811cb2086f60be4b1f157e0f96f0714c93d923d8a64f82ff952ac7  macos/OpenVNCForMe-0.2.0-arm64-mac.zip
+bfc7ba985c60cecf171e4e4432441bb09eb1a1dd5a7c79ae93aab5ed5a49785e  macos/OpenVNCForMe-0.2.0-arm64-mac.zip.blockmap

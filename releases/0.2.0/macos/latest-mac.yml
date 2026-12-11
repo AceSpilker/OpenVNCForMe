@@ -1,0 +1,11 @@
+version: 0.2.0
+files:
+  - url: OpenVNCForMe-0.2.0-arm64-mac.zip
+    sha512: YZzPuyJfKgFlVlBc3D3fcysvAixcPbOeeVkV1LkEt1Go+77M99Cx/Q2ebRRv19SlA47dNVkSMlQ4mFtm/tSLFA==
+    size: 165907187
+  - url: OpenVNCForMe-0.2.0-arm64-mac.dmg
+    sha512: O9NtXTEPn+hMbt5a5lpg7k1BM1meuOzMJD12xo3b4LRxjrpQMnf8eNjlUKWUBzc7q0Yb2Hpyz69GLCzqGRWxVg==
+    size: 171326412
+path: OpenVNCForMe-0.2.0-arm64-mac.zip
+sha512: YZzPuyJfKgFlVlBc3D3fcysvAixcPbOeeVkV1LkEt1Go+77M99Cx/Q2ebRRv19SlA47dNVkSMlQ4mFtm/tSLFA==
+releaseDate: '2026-12-11T15:58:32.450Z'

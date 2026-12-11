@@ -9,49 +9,99 @@
 <body>
 <main class="doc">
 
-  <h1>Windows 与 macOS 全版本打包发布</h1>
-  <p class="lead">通过 Electron Builder + Python 独立侧车打包方案，实现 Windows 与 macOS 全架构开箱即用分发，用户无需安装 Python 环境。</p>
+  <h1>打包与发布：Windows 与 macOS 全架构</h1>
+  <p class="lead">版本号只在一份配置里写；打包的成果物统一放进 <code>releases/&lt;版本&gt;/&lt;平台&gt;/</code>，同一个版本的各个平台放在同一个文件夹里；仓库只提交清单和远程助手，安装包发布到 GitHub Releases。用户拿到的是自带 Python 引擎和远程助手的安装包，不用装任何环境。从 0.2.0 起按这里的规则执行。</p>
+
+  <h2>发布目录：releases/&lt;版本&gt;/</h2>
+  <pre><code>OpenVNCForMe/
+└── releases/
+    ├── README.md                 ← 目录约定（由配置生成）
+    ├── 0.1.0/                    ← 旧版：从原来的 dist/ 挪过来的 Windows 安装包
+    └── 0.2.0/                    ← 每个版本一个文件夹，文件夹名就是版本号
+        ├── README.md             ← 这个版本的说明
+        ├── RELEASE_NOTES.md      ← 发布说明（由 release.config.jsonc 生成）
+        ├── manifest.json         ← 这个版本所有文件的大小和 SHA-256
+        ├── SHA256SUMS.txt
+        ├── macos/                ← npm run dist 在 Mac 上跑，成果物收进这里
+        ├── windows/              ← 在 Windows 上跑，收进这里
+        └── helper/               ← 远程助手，四个平台各一个 zip（一次交叉编译全部出齐）</code></pre>
+  <ol>
+    <li><strong>版本号只改一处</strong>：<code>code/release.config.jsonc</code>。其余位置由 <code>npm run version:sync</code> 同步。</li>
+    <li><strong>在哪台机器上打包，成果物就进哪个平台的文件夹</strong>。打包完自动重新生成 <code>manifest.json</code> 和 <code>SHA256SUMS.txt</code>（按硬盘上实际有的文件算，包括别的平台和助手）。解包目录不算成果物，留在 <code>code/dist/stage</code> 给冒烟用。</li>
+    <li><strong>仓库里只放清单</strong>。进 Git 的只有：<code>README.md</code>、<code>RELEASE_NOTES.md</code>、<code>manifest.json</code>、<code>SHA256SUMS.txt</code>、各平台的 <code>latest*.yml</code>，以及 <code>helper/*.zip</code>。安装包都超过 GitHub 单文件 100 MB 的上限，只留在打包机的硬盘上，要长期保存就发布到 GitHub Releases——<strong>硬盘上删了就得重新打包</strong>。单个文件超过 20 MB 的不允许提交，<code>npm run version:check</code> 和 <code>npm run dist</code> 都会拦。哪些进 Git 写在配置的 <code>trackedInGit</code> 里，<code>.gitignore</code> 里是对应的一组规则，两边不一致时 <code>version:check</code> 报错。</li>
+    <li><strong>发布</strong>：<code>npm run release:publish -- --version &lt;版本&gt;</code>，把整个版本文件夹作为附件上传成一个 GitHub Release。它<strong>只在明确要发布时才运行</strong>，构建流程不会自己创建 Release。</li>
+    <li><strong>旧的根目录 <code>dist/</code> 不再使用</strong>：里面的 0.1.0 Windows 安装包已经挪进 <code>releases/0.1.0/windows/</code>（SHA-256 和它自带的 <code>SHA256SUMS.txt</code> 核对过），其余是修复连接问题之前打的旧 Mac 包，已删除。<code>code/dist/</code> 还是构建工作区（引擎、助手、暂存目录、前端产物），不进 Git。</li>
+  </ol>
+
+  <h2>版本号与发布配置：release.config.jsonc</h2>
+  <p>整个项目只有这一个地方写版本号。文件是标准 JSON 加注释（不支持尾逗号，任何 JSON 工具改完都还能用），每一项上方都有说明。</p>
+  <table>
+    <thead><tr><th>配置项</th><th>作用</th></tr></thead>
+    <tbody>
+      <tr><td><code>version</code></td><td>语义化版本号（主.次.修订）：加功能升次版本号，修问题升修订号。<code>releases/</code> 下的文件夹名就是它。</td></tr>
+      <tr><td><code>codename</code></td><td>版本代号，展示用，可以留空。</td></tr>
+      <tr><td><code>releaseNotes</code></td><td>发布说明：<code>summary</code>（一两句概括）、<code>changes</code>（这个版本的变化）、<code>knownIssues</code>（能复现、暂时没修的）、<code>unverified</code>（没有条件验证的）、<code>manualChecks</code>（需要人工确认的）。生成 <code>releases/&lt;版本&gt;/RELEASE_NOTES.md</code>。每一项都写给用的人看；「未验证」要如实写，不把「写了代码」当成「验证过」。</td></tr>
+      <tr><td><code>releasesDir</code></td><td>成果物根目录（相对仓库根），默认 <code>releases</code>。</td></tr>
+      <tr><td><code>platforms</code></td><td>各平台的文件夹和打包机：<code>macos</code> / <code>windows</code>（按打包机的系统）/ <code>helper</code>（和打包机无关）。</td></tr>
+      <tr><td><code>deliverables</code></td><td>electron-builder 打完以后哪些文件算成果物：<code>*.dmg</code> <code>*.zip</code> <code>*.exe</code> <code>*.blockmap</code> <code>latest*.yml</code>。</td></tr>
+      <tr><td><code>trackedInGit</code> / <code>trackedMaxBytes</code></td><td>哪些成果物提交进 Git、单个文件的大小上限（20 MB）。</td></tr>
+      <tr><td><code>helper</code></td><td>远程助手的显示名、可执行文件名、默认端口、要编译出的四个平台。</td></tr>
+      <tr><td><code>update</code></td><td>自动更新的更新源（GitHub 的 owner / repo）。安装包发布到 GitHub Releases 之后「检查更新」才有东西可查。</td></tr>
+    </tbody>
+  </table>
+  <ul>
+    <li><code>npm run version:sync</code>：把版本号同步到 <code>package.json</code> / <code>package-lock.json</code>、<code>shared/version.ts</code>（界面显示的版本）、<code>backend/app/_version.py</code>（后端报的版本），并重新生成 <code>releases/&lt;版本&gt;/</code> 下的说明文件。后两个文件是自动生成的，照样提交进仓库，新克隆下来就能跑。<code>npm run typecheck</code> / <code>build</code> / <code>engine:build</code> / <code>helper:build</code> 开头都会先同步一次。</li>
+    <li><code>npm run version:check</code>：只核对不同步——各处版本号是否一致、发布目录里的文件和配置对不对得上（比如助手的四个 zip 是不是都在、名字对不对）。<code>npm test</code> 开头会跑它，CI 里也跑。</li>
+  </ul>
+
 
   <h2>目标平台与产物矩阵</h2>
   <table>
     <thead>
-      <tr><th>操作系统</th><th>支持版本</th><th>CPU 架构</th><th>打包产物</th><th>适用场景</th></tr>
+      <tr><th>操作系统</th><th>支持版本</th><th>CPU 架构</th><th>打包产物（在 releases/&lt;版本&gt;/ 的哪里）</th><th>适用场景</th></tr>
     </thead>
     <tbody>
       <tr>
         <td><strong>Windows</strong></td>
         <td>Windows 10 (1809+) / Windows 11</td>
         <td><code>x64</code>（64位主流）</td>
-        <td><code>OpenVNCForMe-Setup-版本-x64.exe</code>（安装包）<br><code>OpenVNCForMe-版本-x64.exe</code>（便携版）</td>
+        <td><code>windows/OpenVNCForMe-Setup-版本-x64.exe</code>（安装包）<br><code>windows/OpenVNCForMe-版本-x64.exe</code>（便携版）</td>
         <td>安装包可选安装目录、建桌面和开始菜单快捷方式、可卸载、自动更新；便携版是单个 exe，双击即用，不安装、不写注册表。</td>
       </tr>
       <tr>
         <td><strong>Windows ARM</strong></td>
         <td>Windows 11 ARM</td>
         <td><code>arm64</code></td>
-        <td><code>OpenVNCForMe-Setup-版本-arm64.exe</code><br><code>OpenVNCForMe-版本-arm64.exe</code></td>
+        <td><code>windows/OpenVNCForMe-Setup-版本-arm64.exe</code><br><code>windows/OpenVNCForMe-版本-arm64.exe</code></td>
         <td>Surface Pro X / Snapdragon X Elite 等 ARM 笔记本。Windows 11 ARM 也能用系统自带的 x64 模拟运行 x64 版，arm64 版是原生、更快。</td>
       </tr>
       <tr>
         <td><strong>Windows 二合一</strong></td>
         <td>同上</td>
         <td><code>x64</code> + <code>arm64</code></td>
-        <td><code>OpenVNCForMe-Setup-版本.exe</code><br><code>OpenVNCForMe-版本.exe</code></td>
-        <td>不确定对方的电脑是哪种 CPU 时发这一个，安装时自动选对的那套。里面两套都有，体积约是单个架构的两倍。</td>
+        <td><code>windows/OpenVNCForMe-Setup-版本.exe</code><br><code>windows/OpenVNCForMe-版本.exe</code></td>
+        <td>不确定对方的电脑是哪种 CPU 时发这一个，安装时自动选对的那套。里面两套都有，体积约是单个架构的两倍。只在同时有 x64 和 arm64 两个引擎的打包机上才会出。</td>
       </tr>
       <tr>
         <td><strong>macOS Apple Silicon</strong></td>
         <td>macOS 12 Monterey – macOS 15+</td>
         <td><code>arm64</code> (M1/M2/M3/M4)</td>
-        <td><code>OpenVNCForMe-版本-arm64-mac.dmg</code><br><code>OpenVNCForMe-版本-arm64-mac.zip</code></td>
+        <td><code>macos/OpenVNCForMe-版本-arm64-mac.dmg</code><br><code>macos/OpenVNCForMe-版本-arm64-mac.zip</code></td>
         <td>Apple Silicon 原生最高性能版本。zip 给自动更新用。</td>
       </tr>
       <tr>
         <td><strong>macOS Intel</strong></td>
         <td>macOS 12 Monterey – macOS 15+</td>
         <td><code>x64</code></td>
-        <td><code>OpenVNCForMe-版本-x64-mac.dmg</code><br><code>OpenVNCForMe-版本-x64-mac.zip</code></td>
+        <td><code>macos/OpenVNCForMe-版本-x64-mac.dmg</code><br><code>macos/OpenVNCForMe-版本-x64-mac.zip</code></td>
         <td>Intel 芯片 Mac 兼容版本。</td>
+      </tr>
+      <tr>
+        <td><strong>远程助手</strong></td>
+        <td>Windows 10+ / macOS 12+</td>
+        <td>四个平台都有</td>
+        <td><code>helper/OpenVNCForMe-Helper-版本-windows-x64.zip</code><br><code>…-windows-arm64.zip</code> <code>…-macos-arm64.zip</code> <code>…-macos-x64.zip</code></td>
+        <td>给被控机用的「OpenVNCForMe 助手」（文件剪贴板）。每个 2–3 MB，<strong>进 Git</strong>，在被控机上用一个链接就能下载；解开后是可执行文件和一份使用说明。</td>
       </tr>
       <tr>
         <td><strong>macOS 通用包</strong></td>
@@ -60,49 +110,75 @@
     </tbody>
   </table>
 
-  <h2>Python 后端侧车（Sidecar）打包流程</h2>
-  <p>为避免用户本机缺少 Python 或依赖冲突，构建阶段先将 <code>backend/</code> 打包为对应架构的独立可执行目录，再由 <code>electron-builder</code> 的 <code>extraResources</code> 一起打入客户端安装包。</p>
-
+  <h2>打包流程</h2>
+  <p>为避免用户本机缺少 Python，构建阶段先把 <code>backend/</code> 冻结成对应架构的独立可执行目录（<code>openvnc-engine</code>），再把 Go 写的远程助手交叉编译出来，最后由 <code>electron-builder</code> 把 Electron、前端、引擎、助手合成安装包。</p>
   <div class="diagram">
     <div class="dg-layer">
-      <div class="dg-tag dg-t-green">步骤 1</div>
+      <div class="dg-tag dg-t-green">准备（各自独立，按需重跑）</div>
       <div class="dg-layer-body">
         <div class="dg-row">
-          <div class="dg-box dg-c-green"><b>PyInstaller</b><span>按本机架构冻结 Python 后端</span></div>
-          <div class="dg-h"><i>产出</i></div>
-          <div class="dg-box dg-c-green"><b>openvnc-engine</b><span>独立可执行程序 + 精简依赖</span></div>
+          <div class="dg-box dg-c-green"><b>npm run engine:build</b><span>PyInstaller，本机架构的引擎 → dist/engine-&lt;arch&gt;</span></div>
+          <div class="dg-box dg-c-green"><b>npm run helper:build</b><span>Go 交叉编译四个平台 → dist/helper/ + releases/&lt;版本&gt;/helper/*.zip</span></div>
         </div>
       </div>
     </div>
     <div class="dg-layer">
-      <div class="dg-tag dg-t-violet">步骤 2</div>
+      <div class="dg-tag dg-t-violet">npm run dist</div>
       <div class="dg-layer-body">
         <div class="dg-row">
-          <div class="dg-box dg-c-violet"><b>Vite Build</b><span>打包 Vue 3 静态资源</span></div>
-          <div class="dg-h"><i>注入</i></div>
-          <div class="dg-box dg-c-blue"><b>electron-builder</b><span>合并 Electron + 前端 + 侧车</span></div>
+          <div class="dg-box dg-c-violet"><b>先检查</b><span>引擎、助手齐不齐</span></div>
+          <div class="dg-h"><i>打包</i></div>
+          <div class="dg-box dg-c-violet"><b>electron-builder</b><span>输出到暂存目录 code/dist/stage</span></div>
+          <div class="dg-h"><i>核对</i></div>
+          <div class="dg-box dg-c-violet"><b>逐项核对</b><span>包里的引擎和助手</span></div>
+          <div class="dg-h"><i>收集</i></div>
+          <div class="dg-box dg-c-violet"><b>releases/&lt;版本&gt;/&lt;平台&gt;/</b><span>清单 + SHA-256</span></div>
         </div>
       </div>
     </div>
     <div class="dg-layer">
-      <div class="dg-tag dg-t-amber">步骤 3</div>
+      <div class="dg-tag dg-t-amber">发布（需要时手动做）</div>
       <div class="dg-layer-body">
         <div class="dg-row">
-          <div class="dg-box dg-c-amber"><b>签名与公证</b><span>Apple Notarize / Win 代码签名</span></div>
-          <div class="dg-h"><i>发布</i></div>
-          <div class="dg-box dg-c-amber"><b>GitHub Releases</b><span>自动更新元数据 latest.yml</span></div>
+          <div class="dg-box dg-c-amber"><b>冒烟</b><span>npm run smoke -- --app</span></div>
+          <div class="dg-h"><i>确认无误</i></div>
+          <div class="dg-box dg-c-amber"><b>publish-release</b><span>上传成 GitHub Release</span></div>
         </div>
       </div>
     </div>
   </div>
+  <ul>
+    <li><strong>只打「有引擎」的架构</strong>。PyInstaller 引擎只能在同架构的机器上构建：<code>npm run engine:build</code> 只出本机架构的引擎，<code>npm run dist</code> 也就只打这个架构。云端是先在各架构的机器上分别出引擎，再汇总到同一台打包机上，两个架构一起打，自动更新的 <code>latest*.yml</code> 才能同时覆盖两个架构。</li>
+    <li><strong>助手每个应用包里只带自己架构的那一个</strong>（<code>Resources/helper/openvnc-helper</code>），是给本机的后端当桥接用的。打包后的应用只认应用包里的这一个，不看环境变量；开发 / 测试时才可以用 <code>OPENVNC_HELPER</code> 指定别的程序（端到端用例用假的桥接）。</li>
+    <li><strong>体积</strong>：用 <code>PyInstaller --onedir</code>（不是 <code>--onefile</code>）配合 <code>extraResources</code> 放进应用包，避免每次启动解压到临时目录的 2–3 秒延迟，也减少 Windows 杀毒软件误报。</li>
+    <li>几个命令：<code>npm run dist -- --verify-only</code> 不打包，只核对现成产物（<code>--release-dir 目录</code> 核对别处的）；<code>npm run release:manifest</code> 只按硬盘上的文件重新生成清单。</li>
+  </ul>
 
-  <div class="callout note"><strong>体积优化建议</strong>使用 <code>PyInstaller --onedir</code>（而非 <code>--onefile</code>）配合 <code>extraResources</code> 放入应用包内，既避免每次启动解压到临时目录的 2–3 秒延迟，也能有效减少 Windows 杀毒软件误报。</div>
+  <h2>打包时的核对</h2>
+
+  <div class="callout warn">
+<strong>为什么这样拆</strong>PyInstaller 引擎只能在同架构的机器上构建。如果每台机器各自打全部架构，另一个架构的安装包里就没有引擎，装上会报「侧车引擎不存在」；而且各任务各出一份 <code>latest*.yml</code> 会互相覆盖。另外 <code>extraResources</code> 的 <code>from</code> 不是通配符，写成 <code>dist/engine-*</code> 会被当成字面路径，找不到时只打一条警告、照样打包成功，结果就是整个应用包里没有引擎。所以 <code>npm run dist</code> 在打包后会逐个架构核对引擎：先确认可执行文件在，再把包里的引擎目录和 <code>dist/</code> 下的逐项比对（路径、大小、内容摘要、符号链接的指向），解包目录、DMG、zip 里各比一遍，缺一个文件都直接失败；<code>-- --verify-only</code> 只核对不打包（加 <code>--release-dir 目录</code> 可以核对别处的产物）。Windows 上安装包内部没法逐项核对，只核对解包目录里的引擎。只看可执行文件是不够的：实测碰到过一次打包成功、可执行文件也在，但应用包里的引擎少了 21 个文件（numpy 的 C 扩展全在里面），装上后后端一起动就报缺模块。那一次的原因没有定位到，之后多次重打都是完整的，所以改成逐项核对来兜底。每个包只应带自己架构的引擎：核对时会检查包里没有别的架构的引擎，DMG / zip 文件名里标的架构要和包里的一致。</div>
+  <div class="callout warn">
+<strong>一次打两个架构时的三个坑</strong>本机只构建一个架构的引擎，这三个问题要到云端把两个架构的引擎汇总到一起打包时才会出现，是在 Mac 上用占位引擎把 Windows 的打包流程完整试打一遍才发现的，现在都已改掉。<br>
+① 引擎原来用 <code>engine-*/**/*</code> 整个带上，x64 和 arm64 的应用里各塞了两个引擎，安装包白白大出一份。过滤规则改成 <code>engine-${arch}/**/*</code>，electron-builder 按正在打的架构展开，每个包只带自己的引擎。<br>
+② 两个架构一起打时，electron-builder 默认合成一个安装包，普通 x64 电脑也得把 arm64 那一套一起下载。安装包和便携版的文件名里写上 <code>${arch}</code> 之后，x64、arm64 各出一个；electron-builder 另外还会出一个二合一的（两套都有，给分不清 CPU 的人用）。<br>
+③ 默认文件名带空格（<code>OpenVNCForMe Setup 0.1.0.exe</code>），自动更新清单 <code>latest.yml</code> 里记的却是把空格换成连字符的名字，按清单去下载会找不到文件。文件名统一成不带空格、带架构的写法后两边一致。<br>
+自动更新怎么挑安装包（核对了 electron-updater 的实现）：在 <code>latest.yml</code> 列出的文件里，取第一个名字里含本机架构（<code>x64</code> 或 <code>arm64</code>）的，所以每个架构下载的都是自己的安装包；二合一的只在找不到带架构的文件时才会用到。便携版不列在 <code>latest.yml</code> 里。</div>
+  <p>远程助手也一样核对：打包前先确认 <code>dist/helper/&lt;本机平台&gt;-&lt;架构&gt;/</code> 下有它（没有就直接失败，不出缺助手的包），打包后逐个架构确认应用包里有它、内容和 <code>dist/helper</code> 下的一致。</p>
+
+  <h2>远程助手的构建</h2>
+  <ul>
+    <li><code>npm run helper:build</code>：先 <code>go vet</code> 和 <code>go test</code>（Mac / Linux 上带竞态检测），再交叉编译四个平台，每个平台打一个 zip（可执行文件 + 一份给被控机用户看的《使用说明.txt》）放进 <code>releases/&lt;版本&gt;/helper/</code>，最后重新生成清单。需要 Go 1.23 或更新。</li>
+    <li>macOS 的两个目标用到 cgo（读写剪贴板要调 AppKit），<strong>只能在 Mac 上编</strong>；Windows 的两个目标不用 cgo，哪台机器都能交叉编译。在别的系统上运行时编不了的目标会跳过并提示，但<strong>本机架构那一个必须编得出来</strong>——应用包里的桥接用的就是它。</li>
+    <li><code>npm run helper:test</code> 只跑测试。<code>code/scripts/build-helper.mjs --no-zip</code> 只编译，不动发布目录。</li>
+  </ul>
 
   <h2>签名、公证与自动更新</h2>
   <ul>
-    <li><strong>macOS 签名与公证</strong>：使用 Apple Developer ID Application 证书对 <code>.app</code> 及其内部 Python 侧车二进制（含所有 <code>.so/.dylib</code>）开启 Hardened Runtime 签名，并通过 <code>notarytool</code> 完成 Apple 公证，确保用户双击 <code>.dmg</code> 拖入应用文件夹即可运行，不触发「已损坏/无法验证开发者」拦截。</li>
-    <li><strong>Windows 签名与安装体验</strong>：NSIS 安装包支持中文安装向导、自定义安装路径、一键创建桌面快捷方式；若配置 EV/OV 代码签名证书可消除 SmartScreen 蓝屏提示。</li>
-    <li><strong>自动更新</strong>：集成 <code>electron-updater</code>，启动后静默检查 GitHub Releases 的 <code>latest.yml</code> / <code>latest-mac.yml</code>，发现新版本在界面右上角以温和的晴空蓝胶囊提示，支持后台下载、重启静默升级。</li>
+    <li><strong>macOS 签名与公证</strong>：配好 Apple Developer ID Application 证书和公证凭据后，对 <code>.app</code> 及其内部的引擎、助手、所有 <code>.dylib</code> 开启 Hardened Runtime 签名，并用 <code>notarytool</code> 公证。凭据从环境变量 / CI 的 secrets 读取，<strong>没有配时自动跳过、照常打未签名的包</strong>。</li>
+    <li><strong>Windows 签名</strong>：配置代码签名证书（<code>CSC_LINK</code> / <code>CSC_KEY_PASSWORD</code>）可以消除 SmartScreen 提示。NSIS 安装包支持中文向导、自定义安装路径、桌面快捷方式。</li>
+    <li><strong>自动更新</strong>：集成 <code>electron-updater</code>，从 GitHub Releases 读 <code>latest.yml</code> / <code>latest-mac.yml</code>。安装包没有发布到 GitHub Releases 之前，「检查更新」查不到东西。</li>
+    <li><strong>远程助手没有签名，也没有公证</strong>：它是单独发给被控机用的，Windows 上 SmartScreen、macOS 上 Gatekeeper 都会拦第一次。</li>
   </ul>
 
   <h2>应用图标</h2>
@@ -120,29 +196,22 @@
   </div>
   <div class="callout note"><strong>实现说明</strong>图标文件都在 <code>code/electron/builder/</code> 下，由 <code>code/scripts/make-icons.py</code> 从同一份 1024 的设计稿渲染出来，不要手改：小于 128 像素时会去掉指针、远山这些细节，并给线条留最小像素宽度，16 / 32 像素也认得出来。界面里的标志（标题栏、启动页、首次向导）和浏览器标签页图标也是从这份设计稿渲染的。要改设计，改脚本顶部的坐标和颜色，再运行 <code>backend/.venv/bin/python scripts/make-icons.py</code>（加 <code>--preview</code> 只出预览图，不改文件）。macOS 上的效果在本机核对过；Windows 图标只核对了文件里的 7 档，装到 Windows 上的显示效果还没有实际看过。</div>
 
-  <h2>CI/CD 自动化构建流水线（GitHub Actions）</h2>
-  <p>打上 <code>v*</code> Git Tag 后，GitHub Actions 自动并行拉起多平台 Runner 完成全量构建并上传至 GitHub Releases：</p>
-  <p>流水线分两阶段（见仓库根目录的 <code>.github/workflows/build.yml</code>）：</p>
+  <h2>CI（GitHub Actions）</h2>
+  <p><strong>只在手动触发时运行</strong>（<code>workflow_dispatch</code>），不随推送启动，也不靠标签自动跑。按项目的决定，日常打包在开发机上做（macOS 在本机 <code>npm run dist</code>；Windows 在虚拟机里），云端只在需要的时候手动跑一遍，确认四个平台还能构建、测试还过。这条流水线<strong>不会创建 GitHub Release</strong>，发布走 <code>publish-release.mjs</code>。</p>
+  <p>流水线（见仓库根目录的 <code>.github/workflows/build.yml</code>）分四类任务：</p>
   <ol>
-    <li><strong>engine</strong>：四台机器各自跑类型检查与后端测试，并构建<strong>本机架构</strong>的 PyInstaller 引擎，上传 <code>dist/engine-&lt;arch&gt;</code>。</li>
-    <li><strong>package</strong>：Windows 与 macOS 各一台打包机，把同一系统两个架构的引擎汇总到 <code>dist/</code> 后一次打包。这样两个架构的安装包都带着各自的引擎，自动更新用的 <code>latest.yml</code> / <code>latest-mac.yml</code> 也同时覆盖两个架构。</li>
-    <li>打包完对<strong>刚打出来的真实应用</strong>做冒烟：启动、后端就绪、连上演示主机出画面。</li>
+    <li><strong>engine</strong>：四种机器各自跑类型检查，并构建<strong>本机架构</strong>的 PyInstaller 引擎，上传 <code>dist/engine-&lt;arch&gt;</code>。</li>
+    <li><strong>tests</strong>：同样四种机器各自跑后端测试。和 engine 分开：测试在某台机器上卡住或失败，不应挡住安装包的构建。</li>
+    <li><strong>helper</strong>：一台 macOS 机器交叉编译出远程助手的全部平台。</li>
+    <li><strong>package</strong>：Windows 与 macOS 各一台打包机，把同一系统两个架构的引擎和助手汇总后一次打包，再对<strong>刚打出来的真实应用</strong>做冒烟：启动、后端就绪、连上演示主机出画面。</li>
   </ol>
-  <div class="callout warn">
-<strong>为什么这样拆</strong>PyInstaller 引擎只能在同架构的机器上构建。如果每台机器各自打全部架构，另一个架构的安装包里就没有引擎，装上会报「侧车引擎不存在」；而且各任务各出一份 <code>latest*.yml</code> 会互相覆盖。另外 <code>extraResources</code> 的 <code>from</code> 不是通配符，写成 <code>dist/engine-*</code> 会被当成字面路径，找不到时只打一条警告、照样打包成功，结果就是整个应用包里没有引擎。所以 <code>npm run dist</code> 在打包后会逐个架构核对引擎：先确认可执行文件在，再把包里的引擎目录和 <code>dist/</code> 下的逐项比对（路径、大小、内容摘要、符号链接的指向），解包目录、DMG、zip 里各比一遍，缺一个文件都直接失败；<code>-- --verify-only</code> 只核对不打包（加 <code>--release-dir 目录</code> 可以核对别处的产物）。Windows 上安装包内部没法逐项核对，只核对解包目录里的引擎。只看可执行文件是不够的：实测碰到过一次打包成功、可执行文件也在，但应用包里的引擎少了 21 个文件（numpy 的 C 扩展全在里面），装上后后端一起动就报缺模块。那一次的原因没有定位到，之后多次重打都是完整的，所以改成逐项核对来兜底。每个包只应带自己架构的引擎：核对时会检查包里没有别的架构的引擎，DMG / zip 文件名里标的架构要和包里的一致。</div>
-  <div class="callout warn">
-<strong>一次打两个架构时的三个坑</strong>本机只构建一个架构的引擎，这三个问题要到云端把两个架构的引擎汇总到一起打包时才会出现，是在 Mac 上用占位引擎把 Windows 的打包流程完整试打一遍才发现的，现在都已改掉。<br>
-① 引擎原来用 <code>engine-*/**/*</code> 整个带上，x64 和 arm64 的应用里各塞了两个引擎，安装包白白大出一份。过滤规则改成 <code>engine-${arch}/**/*</code>，electron-builder 按正在打的架构展开，每个包只带自己的引擎。<br>
-② 两个架构一起打时，electron-builder 默认合成一个安装包，普通 x64 电脑也得把 arm64 那一套一起下载。安装包和便携版的文件名里写上 <code>${arch}</code> 之后，x64、arm64 各出一个；electron-builder 另外还会出一个二合一的（两套都有，给分不清 CPU 的人用）。<br>
-③ 默认文件名带空格（<code>OpenVNCForMe Setup 0.1.0.exe</code>），自动更新清单 <code>latest.yml</code> 里记的却是把空格换成连字符的名字，按清单去下载会找不到文件。文件名统一成不带空格、带架构的写法后两边一致。<br>
-自动更新怎么挑安装包（核对了 electron-updater 的实现）：在 <code>latest.yml</code> 列出的文件里，取第一个名字里含本机架构（<code>x64</code> 或 <code>arm64</code>）的，所以每个架构下载的都是自己的安装包；二合一的只在找不到带架构的文件时才会用到。便携版不列在 <code>latest.yml</code> 里。</div>
+
   <div class="callout note">
-<strong>验证情况</strong>（2026-12-11）<br>
-① <strong>macOS Apple Silicon</strong>：本机完整走通。<code>npm run dist</code> 打出 <code>OpenVNCForMe-0.1.0-arm64-mac.dmg</code> 和 zip，打完逐项核对包里的引擎（155 项一致），再对打出来的应用做冒烟：启动、后端就绪、连上演示主机出画面。<br>
-② <strong>Windows：在一台 Windows 11（ARM64）虚拟机里真实构建</strong>。arm64 引擎原生构建（146 个文件）；PyInstaller 没有 x64 版的 ARM64 构建，x64 引擎用官方 x64 版 Python 3.12 在 Windows 的二进制仿真下构建（148 个文件），两个引擎的每个 .exe / .dll / .pyd 都逐一核对过 PE 架构（70 个全 ARM64、72 个全 x64）。<code>npm run dist</code> 打出全部六个包：x64、arm64、二合一的安装包（Setup，151 / 162 / 313 MB）与便携版（136 / 146 / 282 MB），打完逐项核对两个解包目录里的引擎（146 / 148 项逐项一致，各只带自己架构的引擎）。安装包经局域网传回 Mac，每个文件的 SHA-256 与虚拟机侧记录一致。构建用的免安装工具（Node、Python、uv）下载时都核对过官方校验值；前端构建需要微软 VC++ 运行库，装的是微软官方安装包（装前核对了数字签名）。<br>
-③ <strong>CI 工作流</strong>：已在 GitHub 上实际运行过一轮（第三轮）。四个引擎任务全部通过（包括 Windows 两个架构的 PyInstaller 引擎）；云端 Windows 打包实际打出了三个 Setup 安装包（在打便携版时按需要手动取消）；同一轮在云端的 macOS 上暴露出三个问题——「握手失败后不留连接」的断言误报、没配签名证书时 macOS 打包失败、Windows 测试卡死——都已修复并在虚拟机里验证（见 roadmap 的「为 Windows 构建排查时发现并已修掉的问题」）。修复后的代码还没有作为完整一轮在云端跑过。<br>
-<strong>还没验证的</strong>：Windows 安装包没有在桌面会话里安装、运行过——打包后的应用冒烟只能在虚拟机无桌面的 SYSTEM 会话里跑（GPU 进程起不来，后端就绪信号没等到；这是无桌面环境的限制，CI 里的冒烟因此保持「不阻断」）；Intel Mac 没有环境。用鼠标拖动标题栏移动窗口（macOS 和 Windows 共用同一段声明）没有自动化验证，调试协议合成的事件走不到系统处理拖动的那一步。<br>
-<strong>签名与公证</strong>：没有证书，只验证了「没有凭据时自动跳过、照常打包」。安装包没有签名：Windows 上首次运行会出现 SmartScreen 的「Windows 已保护你的电脑」，要点「更多信息 → 仍要运行」；macOS 上会被 Gatekeeper 拦截。</div>
+<strong>验证情况</strong>（2026-12-12，0.2.0）<br>
+① <strong>macOS Apple Silicon（本机完整走通）</strong>：<code>npm run helper:build</code> 交叉编译出四个平台的远程助手（Windows x64 / ARM64、macOS arm64 / x64，可执行文件各 5.6–6.2 MB，zip 各 2.3–2.6 MB）；<code>npm run engine:build</code> + <code>npm run dist</code> 打出 <code>releases/0.2.0/macos/</code> 下的 <code>OpenVNCForMe-0.2.0-arm64-mac.dmg</code>（约 163 MB）、zip、两个 blockmap 和 <code>latest-mac.yml</code>。打包时的核对这次是真正跑过的：打包前确认引擎和助手都在，打完核对包里的引擎（155 项逐项一致）和助手，只带自己架构的引擎，DMG 和 zip 里也一致。<code>npm run smoke -- --app</code> 对打出来的应用冒烟通过（启动、后端就绪、连上演示主机出画面，窗口开在副屏）。再用端到端的测试驱动去操作这个打包后的应用，11 项全过：版本号在应用、引擎、界面三处都是 0.2.0；跑着的后端进程是应用包里的引擎、本机桥接是应用包里的助手；全屏（按钮和菜单里的 F11）、滚轮速度、键盘直通、图标与文字对齐巡检（83 处）、「文件剪贴板」胶囊和弹层都正常。<code>manifest.json</code> 和 <code>SHA256SUMS.txt</code> 与硬盘上的 9 个文件核对一致。<br>
+② <strong>发布规则本身</strong>：旧的 0.1.0 Windows 包挪进了 <code>releases/0.1.0/</code>；<code>npm run version:check</code> 核对版本号各处一致、<code>.gitignore</code> 与配置相符。<br>
+③ <strong>0.1.0 时的情况</strong>（留档）：macOS Apple Silicon 本机完整走通；Windows 在一台 Windows 11（ARM64）虚拟机里真实构建，两个架构的引擎每个文件都核对过 PE 架构，<code>npm run dist</code> 打出全部六个包并逐项核对包里的引擎，安装包传回 Mac 时核对过 SHA-256。详见 <a href="roadmap.html">路线图</a>。<br>
+<strong>还没验证的</strong>：0.2.0 的 Windows 安装包没有打（0.1.0 的六个 Windows 包打出来过，但没有在桌面会话里安装、运行过）；Intel Mac 没有环境；<strong>签名与公证</strong>没有证书，只验证了「没有凭据时自动跳过、照常打包」，安装包没有签名（Windows 上首次运行会出现 SmartScreen 的「Windows 已保护你的电脑」，要点「更多信息 → 仍要运行」；macOS 上会被 Gatekeeper 拦截）；改成只能手动触发之后的云端流水线没有在 GitHub 上跑过；Windows 版和 Intel Mac 版的远程助手只是编出来了，没有运行过。</div>
 
 </main>
 <script src="doc-helper.js"></script>

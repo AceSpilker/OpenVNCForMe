@@ -1,18 +1,16 @@
-# OpenVNCForMe 多平台构建与发布
+# OpenVNCForMe 多平台构建与测试
 #
-# 触发：
-#   - 推送 main 分支（只构建、不发布 Release）：每次改动后确认四个平台都还能构建、测试还过。
-#     只改了 docs/ 下的文档时不触发（打标签不受这个限制，照常构建）
-#   - 推送 v* 标签（构建 + 发布到 GitHub Releases）
-#   - 手动 workflow_dispatch（仅构建）
+# 触发：只有手动（workflow_dispatch）。
+#   不随推送启动：按项目决定，云端只在需要的时候手动跑一遍，确认四个平台还能构建、测试还过。
+#   日常的打包在开发机上做（macOS 在本机 npm run dist；Windows 在虚拟机里），
+#   发布用 code/scripts/publish-release.mjs，不经过这里——所以这条流水线不会创建 GitHub Release。
 #
 # 四类任务：
 #   engine  —— 四种机器各自跑类型检查，并构建「本机架构」的 PyInstaller 引擎，上传 dist/engine-<arch>
-#   tests   —— 同样四种机器各自跑后端测试。和 engine 分开：测试在某台机器上卡住或失败，不应挡住安装包的构建；
-#              发布（下面的 release）要求两者都通过
-#   package —— 每个系统一台打包机，把同一系统两个架构的引擎汇总到 dist/ 后一次打包
+#   tests   —— 同样四种机器各自跑后端测试。和 engine 分开：测试在某台机器上卡住或失败，不应挡住安装包的构建
+#   helper  —— 一台 macOS 机器交叉编译出远程助手的全部平台（Windows ×2、macOS ×2）
+#   package —— 每个系统一台打包机，把同一系统两个架构的引擎和助手汇总后一次打包
 #              （scripts/dist.mjs 只打有引擎的架构），再用打出来的真实应用做冒烟
-#   release —— 打 v* 标签时把安装包与 latest*.yml 挂到 GitHub Release
 #
 # 为什么引擎和打包分两阶段：PyInstaller 引擎只能在同架构的机器上构建。如果每台机器各自打全部架构，
 # 另一个架构的安装包里就没有侧车引擎，装上会报「侧车引擎不存在」；
@@ -20,30 +18,26 @@
 #
 # 矩阵（engine 和 tests 相同）：
 #   windows-2025 (x64) / windows-11-arm (arm64) / macos-15 (arm64) / macos-15-intel (x64)
-#   package ：windows-2025 / macos-15
+#   helper ：macos-15（darwin 的目标要 cgo，必须在 Mac 上编；Windows 的目标在同一台机器上交叉编译）
+#   package：windows-2025 / macos-15
 #
 # 签名与公证：
-#   全部凭据从 secrets 读取，为空时 electron-builder 自动跳过签名/公证（仅打未签名包）：
+#   全部凭据从 secrets 读取，为空时 scripts/dist.mjs 把空字符串的变量当作未配置，electron-builder 照常打未签名包：
 #   - macOS 公证：APPLE_ID、APPLE_APP_SPECIFIC_PASSWORD、APPLE_TEAM_ID
 #   - 代码签名（可选）：CSC_LINK、CSC_KEY_PASSWORD
 #
-# 产物：electron-builder 输出目录为仓库根的 dist/release（见 electron-builder.yml 的
-# directories.output = ../dist/release，基准目录是 code/）。
+# 产物（规则见 code/release.config.jsonc 和 docs/packaging.html）：
+#   electron-builder 输出到暂存目录 code/dist/stage，scripts/dist.mjs 核对引擎后把成果物收进
+#   releases/<版本>/<平台>/，并生成 manifest.json、SHA256SUMS.txt。安装包不进 Git。
+#
+# 这份流水线改成「只能手动触发」之后还没有在 GitHub 上跑过。
 
 name: build
 
 on:
-  push:
-    branches:
-      - main
-    tags:
-      - 'v*'
-    paths-ignore:
-      - 'docs/**'
   workflow_dispatch:
 
-permissions:
-  contents: write
+permissions: {}
 
 # GitHub 的机器在美国，一律用官方源，不走项目 code/.npmrc 里给国内网络配的镜像：
 #   - npm 包：registry 换成官方源。锁文件里记的是镜像地址，replace_registry_host=always 让 npm 把这些地址
@@ -112,9 +106,10 @@ jobs:
           uv venv backend/.venv --python 3.12 --allow-existing
           uv pip install --python backend/.venv -r backend/requirements-dev.txt -c backend/requirements.lock.txt
 
-      - name: 前端与 Electron 类型检查（含模板严格检查）
+      - name: 前端与 Electron 类型检查（含模板严格检查；会先把版本号同步一次）
         run: npm run typecheck
 
+      # npm run engine:build 之前会自动跑 version:sync：后端的版本号是这一步冻结进引擎的
       - name: 构建引擎（PyInstaller，本机架构）
         run: npm run engine:build
 
@@ -173,15 +168,54 @@ jobs:
       # -v 加上不缓冲输出：每个用例跑完就写一行到日志，卡住时能直接看出停在哪一条。
       # faulthandler_timeout：单个用例超过 90 秒，就把所有线程的调用栈打进日志。
       # 这一步单独限时，测试卡死时不用等到整个任务的时限才拿到日志。
+      # npm test 之前会自动跑 version:check：版本号散落在几处，任何一处和配置对不上都算失败。
       - name: 后端测试（pytest）
         timeout-minutes: 12
         env:
           PYTHONUNBUFFERED: '1'
         run: npm test -- -v -o faulthandler_timeout=90 --durations=20
 
+  helper:
+    name: helper (all targets)
+    runs-on: macos-15
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: code
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 安装 Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: 安装 Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.23'
+
+      # 远程助手只用 Go 标准库和系统自带的编译器，不需要 npm ci
+      - name: 构建助手（四个平台交叉编译）并跑它的测试
+        run: |
+          npm run helper:build
+          npm run helper:test
+
+      # 两种产物都要：解包的可执行文件（打包时放进应用包）和 zip（放在发布目录里，给被控机下载）
+      - name: 上传助手
+        uses: actions/upload-artifact@v4
+        with:
+          name: helper
+          if-no-files-found: error
+          retention-days: 3
+          path: |
+            code/dist/helper/*
+            releases/*/helper/*.zip
+
   package:
     name: package (${{ matrix.os }})
-    needs: engine
+    needs: [engine, helper]
     runs-on: ${{ matrix.os }}
     # 两个架构一起打：Windows 要出 3 个安装包和 3 个便携版（x64、arm64、二合一），每个都要压缩一遍
     timeout-minutes: 75
@@ -230,6 +264,14 @@ jobs:
           path: code/dist
           merge-multiple: true
 
+      - name: 汇总助手
+        uses: actions/download-artifact@v4
+        with:
+          name: helper
+          path: .
+          merge-multiple: true
+
+      # scripts/dist.mjs 默认 --publish never：只打包不发布。发布用 code/scripts/publish-release.mjs，手动做
       - name: 打包应用（vite + tsc + electron-builder，只打有引擎的架构）
         env:
           CSC_LINK: ${{ secrets.CSC_LINK }}
@@ -237,48 +279,27 @@ jobs:
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-          # scripts/dist.mjs 默认 --publish never：本地与 CI 都只打包不发布；发布由下面的 release 任务统一完成
         run: npm run dist
 
       # 真实启动刚打出来的应用：后端就绪、并连上一台演示主机出第一帧画面。
-      # 这一步还没在 GitHub 的机器上跑过，先设为不阻断构建；在 Actions 里确认能稳定通过后去掉 continue-on-error。
+      # Windows 的 GitHub 机器上这一步还没跑通过（无桌面会话里 GPU 进程起不来），先设为不阻断构建。
+      # GitHub 的机器只有一块（虚拟）屏幕：冒烟脚本默认要求窗口开在副屏，这里明确放开到主屏。
       - name: 冒烟：启动打包出来的应用并真实连接演示主机
         continue-on-error: true
+        env:
+          OPENVNC_DISPLAY: primary
         run: npm run smoke -- --app
 
-      # Windows：OpenVNCForMe-Setup-<版本>-x64.exe / -arm64.exe（安装包）、OpenVNCForMe-<版本>-x64.exe / -arm64.exe（便携版），
-      #        以及两个架构二合一的 OpenVNCForMe-Setup-<版本>.exe、OpenVNCForMe-<版本>.exe；latest.yml 同时列出这些文件，
-      #        自动更新按本机架构挑名字里带对应架构的那个。
-      # macOS：OpenVNCForMe-<版本>-x64-mac.dmg / -arm64-mac.dmg 和同名 zip（zip 供自动更新用）。
-      - name: 上传构建产物
+      - name: 读取版本号
+        id: version
+        run: echo "version=$(node -p "require('./package.json').version")" >> "$GITHUB_OUTPUT"
+
+      # 整个版本文件夹一起上传：这台机器打的成果物在 <平台>/ 里，清单是 dist.mjs 按硬盘上的文件生成的。
+      # 两个打包任务各有一份：要合成完整的清单，把两边下载到同一个目录后运行 npm run release:manifest。
+      - name: 上传发布目录
         uses: actions/upload-artifact@v4
         with:
           name: release-${{ matrix.os }}
           if-no-files-found: error
           retention-days: 7
-          path: |
-            dist/release/*.exe
-            dist/release/*.dmg
-            dist/release/*.zip
-            dist/release/*.blockmap
-            dist/release/latest*.yml
-
-  release:
-    name: 发布 GitHub Release
-    # 安装包打出来了、而且四种机器上的后端测试都通过，才发布
-    needs: [package, tests]
-    if: startsWith(github.ref, 'refs/tags/v')
-    runs-on: ubuntu-latest
-    steps:
-      - name: 下载全部构建产物
-        uses: actions/download-artifact@v4
-        with:
-          path: release-assets
-          merge-multiple: true
-
-      - name: 挂到 GitHub Release
-        uses: softprops/action-gh-release@v2
-        with:
-          files: release-assets/**
-          generate_release_notes: true
-          fail_on_unmatched_files: true
+          path: releases/${{ steps.version.outputs.version }}/**

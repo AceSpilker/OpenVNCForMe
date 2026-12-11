@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>跨系统剪贴板与远程助手 · OpenVNCForMe 文档</title>
+<link rel="stylesheet" href="doc.css?v=2">
+</head>
+<body>
+<main class="doc">
+
+  <h1>跨系统剪贴板与远程助手</h1>
+  <p class="lead">在 Mac 上复制一个文件，到 Windows 远程桌面里直接粘贴；反过来也一样。文字走 VNC 协议自己的剪贴板，文件靠被控机上的「OpenVNCForMe 助手」。两边配对一次，之后不用再开任何功能。从 0.2.0 开始提供。</p>
+
+  <h2>能做什么</h2>
+  <table>
+    <thead><tr><th>场景</th><th>怎么用</th><th>靠什么</th></tr></thead>
+    <tbody>
+      <tr><td>本机复制的<strong>文字</strong>，到远程粘贴</td><td>照常复制、照常粘贴，不用点任何按钮</td><td>VNC 协议的剪贴板消息（一直都有；0.2.0 把发现变化的间隔从 2 秒缩到 0.4 秒）</td></tr>
+      <tr><td>远程复制的文字，到本机粘贴</td><td>同上</td><td>同上</td></tr>
+      <tr><td>本机复制的<strong>文件、文件夹</strong>，到远程粘贴</td><td>在访达 / 资源管理器里复制，到远程的资源管理器 / 访达里直接粘贴</td><td>远程助手</td></tr>
+      <tr><td>远程复制的文件，到本机粘贴</td><td>同上。取回的文件放在「下载目录 / OpenVNCForMe 剪贴板 / &lt;时间&gt; /」里，并放上本机的剪贴板</td><td>远程助手</td></tr>
+      <tr><td><strong>套着远程桌面</strong>：最外层的设备 → Windows 远程桌面 → 一台 Windows（上面运行本程序）→ VNC → 最里面的主机</td><td>最外层复制的东西，到最里面的主机粘贴；反过来也一样</td><td>外层一段靠 Windows 远程桌面自己的剪贴板转发，里面一段靠本程序（文字走 VNC，文件走助手）</td></tr>
+    </tbody>
+  </table>
+
+  <div class="callout warn">
+<strong>「套着远程桌面」这一条还没有在真实环境里验证过</strong>设计上不需要新开发：远程桌面会把最外层设备的剪贴板（文字和文件）同步到中间那台 Windows，本程序在中间那台上看自己的剪贴板，再转给最里面的主机。开发这台机器上没有这样的环境，只分别验证了两段各自是通的（远程桌面自己的剪贴板转发是微软的功能，不在本项目的测试范围里）。请按 <a href="roadmap.html">路线图</a> 里「待手测」的步骤实际试一次。</div>
+
+  <h2>怎么用：配对一次</h2>
+  <ol>
+    <li><strong>在被控机上运行助手</strong>。从发布目录 <code>releases/&lt;版本&gt;/helper/</code> 取对应平台的压缩包（Windows / macOS × x64 / arm64），解开，双击 <code>openvnc-helper</code>。它会开一个窗口，上面显示一个配对码，形如 <code>APLG-3UEI-GXA4-UPYS-123456</code>。macOS 上第一次打开要先在终端里执行 <code>xattr -d com.apple.quarantine ./openvnc-helper</code>（这个程序没有经过苹果公证）。</li>
+    <li><strong>在本程序里配对</strong>。连上那台电脑，点会话工具条上的「文件剪贴板」，把配对码输进去，点「配对」。胶囊变成绿色的「已连接」就成了。</li>
+    <li><strong>之后不用管</strong>。保持助手那个窗口开着（可以最小化）就行；每次连上这台主机，程序会用存下来的配对自动连上助手。</li>
+  </ol>
+  <p>助手默认监听 <strong>15900</strong> 端口（TCP）。换过端口的话，在连接的「认证与 SSH 隧道」页里改「助手端口」。Windows 第一次运行会问要不要放行防火墙，选「允许」。经 SSH 隧道连的主机，到助手的连接也走同一条隧道，不需要额外开端口。</p>
+
+  <div class="callout note">
+<strong>说明</strong>助手的 <code>serve</code> 可以带参数：<code>--port</code>（端口）、<code>--name</code>（窗口里显示的这台电脑的名字，默认是主机名）、<code>--state</code>（数据目录）、<code>--max-file-mb</code> / <code>--max-batch-mb</code>（单个文件、一次粘贴的上限，默认 512 和 2048）。</div>
+
+  <h2>工具条上的胶囊</h2>
+  <p>平时只需要看一眼胶囊的颜色。点开是可以做点什么的弹层。</p>
+  <table>
+    <thead><tr><th>胶囊</th><th>颜色</th><th>意思</th><th>能做什么</th></tr></thead>
+    <tbody>
+      <tr><td>未配对</td><td>蓝</td><td>这台主机还没配对过</td><td>输入配对码</td></tr>
+      <tr><td>连接中</td><td>蓝</td><td>正在连那台电脑上的助手</td><td>等一下</td></tr>
+      <tr><td>已连接</td><td>绿</td><td>配对过，助手在线</td><td>看那台电脑剪贴板里有什么；「取到本机」；「把本机剪贴板里的文件发过去」；忘记配对</td></tr>
+      <tr><td>连不上</td><td>红</td><td>配对不上，或者助手连不上</td><td>弹层里写明原因；「重试」「重新配对」「忘记配对」</td></tr>
+      <tr><td>不可用</td><td>灰</td><td>这个安装包里没有带助手，本机的剪贴板读不到</td><td>重新安装完整的应用包</td></tr>
+      <tr><td>发送中 / 接收中 百分比</td><td>—</td><td>正在传文件</td><td>弹层里有进度条和「第几个 / 共几个」</td></tr>
+    </tbody>
+  </table>
+  <p>连上之后弹层会自己收起；是你刚点了「配对」或「重试」才连上的，右上角会提示一声。开会话时自动连上的不打扰。</p>
+
+  <h2>文件是怎么过去的</h2>
+  <div class="diagram">
+    <div class="dg-layer">
+      <div class="dg-tag dg-t-green">本机（运行 OpenVNCForMe 的电脑）</div>
+      <div class="dg-layer-body">
+        <div class="dg-row">
+          <div class="dg-box dg-c-green"><b>系统剪贴板</b><span>访达 / 资源管理器里复制</span></div>
+          <div class="dg-h"><i>监视</i></div>
+          <div class="dg-box dg-c-green"><b>助手 bridge</b><span>后端启动的子进程</span></div>
+          <div class="dg-h"><i>行协议</i></div>
+          <div class="dg-box dg-c-green"><b>Python 后端</b><span>文件剪贴板服务</span></div>
+        </div>
+      </div>
+    </div>
+    <div class="dg-layer">
+      <div class="dg-tag dg-t-blue">被控机</div>
+      <div class="dg-layer-body">
+        <div class="dg-row">
+          <div class="dg-box dg-c-blue"><b>助手 serve</b><span>TLS 1.3 · 核对指纹</span></div>
+          <div class="dg-h"><i>校验后落盘</i></div>
+          <div class="dg-box dg-c-blue"><b>收件目录</b><span>inbox/&lt;时间&gt;/</span></div>
+          <div class="dg-h"><i>放上剪贴板</i></div>
+          <div class="dg-box dg-c-blue"><b>系统剪贴板</b><span>直接粘贴</span></div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <ul>
+    <li><strong>本机 → 被控机</strong>：本机剪贴板里出现文件，桥接进程报给后端，后端把每个文件传给那台电脑上的助手。助手校验大小和 SHA-256，写进收件目录，再把这些文件放到被控机的剪贴板上。</li>
+    <li><strong>被控机 → 本机</strong>：助手盯着被控机的剪贴板，一变就通知后端。后端取回来，写进「下载目录 / OpenVNCForMe 剪贴板 / &lt;时间&gt; /」，再放上本机的剪贴板。</li>
+    <li><strong>不来回传</strong>：自己刚放上去的变化不会再传回去，否则两边会来回个没完。</li>
+    <li><strong>跟着「剪贴板同步」设置</strong>：双向 / 只发 / 只收 / 关，文字和文件用的是同一个开关。想临时再传一次，用弹层里的两个按钮。</li>
+    <li><strong>上限</strong>：单个文件 512 MB，一次粘贴合计 2 GB。超出的文件不传，弹层里写明是哪个文件、上限多大，其余照常传。</li>
+    <li><strong>文件夹</strong>按相对路径整个传过去；中文文件名、空文件都没问题。对方发来的文件名会逐段净化，不会按它给的路径落盘。</li>
+    <li><strong>收件目录</strong>里的文件 30 天后自动清理，还在剪贴板里的不清理。</li>
+    <li>每一次文件传输都在审计日志里记一条（方向、对面的名字、文件数和大小）。</li>
+  </ul>
+
+  <h2>安全上怎么保证</h2>
+  <ul>
+    <li><strong>配对码就是身份</strong>。配对码前 16 位是助手证书的指纹，后 6 位是每 10 分钟换一次的 PIN。配对时先建立 TLS 1.3 连接，核对证书指纹：和你输的对不上就断开，<strong>一个字节都不发</strong>。所以中间人顶替不了那台电脑，哪怕它也知道 PIN。</li>
+    <li><strong>之后凭令牌连接</strong>。配对成功时助手发一个设备令牌，那边的 <code>devices.json</code> 只存令牌的摘要（文件被抄走也冒充不了）。每次连接都要同时满足：令牌有效、证书指纹和上次配对时一致。助手重装过（证书变了）就拒绝，要重新配对。</li>
+    <li><strong>令牌存在哪</strong>：桌面版存进系统密钥库（Electron safeStorage），后端只在内存里持有，不写数据库、不进备份。</li>
+    <li><strong>PIN 输错 5 次就作废</strong>，窗口上立刻换成新的；配对成功一次也立刻换。没配对过的连接连不进助手。</li>
+    <li><strong>忘记配对是两头都忘</strong>：程序先请助手作废这台设备的令牌（<code>unpair</code>），再清掉本机的记录。如果当时助手连不上，那边的令牌没被吊销——弹层里会说明，并告诉你在那台电脑上删 <code>openvnc-helper.state/devices.json</code> 就能彻底断开。</li>
+    <li><strong>文件只写进助手自己的收件目录</strong>；有大小上限；传完核对 SHA-256，不对就不放上剪贴板。</li>
+  </ul>
+
+  <div class="callout note">
+<strong>已知限制</strong>一台被控机同时配对了多台本机时，其中一台传过去的文件<strong>不会自动</strong>出现在另一台的清单里（助手不把自己放上去的变化通知出去，这是防回传的代价）。那一台点「取到本机」就能拿到。</div>
+
+  <h2>协议</h2>
+  <p>后端和助手之间是一层 TLS 1.3，上面跑很简单的帧：<code>[1 字节类型][4 字节长度（大端）][内容]</code>。类型 0 是 JSON 控制消息，类型 1 是文件数据（每帧最多 256 KB）。传文件时数据帧之间可能夹着别的消息，接收方按「当前这次传输」把数据帧串起来。</p>
+  <table>
+    <thead><tr><th>方向</th><th>消息</th><th>说明</th></tr></thead>
+    <tbody>
+      <tr><td>本机 → 助手</td><td><code>pair {pin, name}</code></td><td>第一次配对。成功回 <code>paired {token}</code></td></tr>
+      <tr><td>本机 → 助手</td><td><code>hello {token}</code></td><td>已经配对过，凭令牌连接。令牌无效回 <code>error unauthorized</code></td></tr>
+      <tr><td>助手 → 本机</td><td><code>welcome {name, limits, files}</code></td><td>认证通过后的第一条：那台电脑的名字、上限、剪贴板里现在的文件</td></tr>
+      <tr><td>本机 → 助手</td><td><code>clip.get</code> / <code>clip.set {names}</code></td><td>读那边的剪贴板 / 把这一批收到的文件放上去（<code>done</code>）</td></tr>
+      <tr><td>助手 → 本机</td><td><code>clip.changed {files}</code></td><td>被控机的剪贴板变了（不是本机刚放上去的）</td></tr>
+      <tr><td>本机 → 助手</td><td><code>xfer.pull {ref}</code></td><td>要一个文件或文件夹。助手回 <code>xfer.begin {name, size}</code> + 数据 + <code>xfer.end {sha256}</code>，每个文件一组，最后 <code>xfer.done</code></td></tr>
+      <tr><td>本机 → 助手</td><td><code>xfer.begin {name, size}</code></td><td>传一个文件过去。助手回 <code>xfer.ready</code>，本机发数据，再发 <code>xfer.end {sha256}</code>，助手回 <code>xfer.ok</code></td></tr>
+      <tr><td>本机 → 助手</td><td><code>unpair</code></td><td>忘记配对：作废这条连接用的令牌，回 <code>done</code> 后断开</td></tr>
+      <tr><td>本机 → 助手</td><td><code>ping {t}</code></td><td>每 30 秒一次（助手 3 分钟没消息就断开），回 <code>pong</code></td></tr>
+      <tr><td>助手 → 本机</td><td><code>error {id?, code, message}</code></td><td>错误码：<code>bad_request</code> <code>bad_pin</code> <code>bad_code</code> <code>unauthorized</code> <code>too_large</code> <code>bad_name</code> <code>not_found</code> <code>io_error</code> <code>bad_hash</code> <code>protocol</code> <code>busy</code></td></tr>
+    </tbody>
+  </table>
+  <p>本机这一头，Python 后端和 <code>openvnc-helper bridge</code> 之间走标准输入输出，每行一条 JSON：后端发 <code>{"id", "op": "clip.get" | "clip.set" | "ping"}</code>，桥接回 <code>{"id", "ok", "error"?}</code>；桥接主动报 <code>ready</code>（版本、平台、是否支持、现在的文件）和 <code>clip.changed</code>（<code>self</code> 表示是自己刚放上去的）。文件描述里只有名字、编号、大小、修改时间和是不是文件夹，本机路径不出本机。</p>
+  <p>界面和后端之间走会话的 WebSocket：<code>{type: "helper", state, reason, notice, device, limits, files, canSend, canRecv, fingerprint, bridgeReady, token?}</code>（令牌只在刚配对成功的那一条里出现）和 <code>{type: "helperProgress", …}</code>；界面发 <code>helper.attach</code> / <code>helper.pair</code> / <code>helper.forget</code> / <code>helper.refresh</code> / <code>helper.push</code> / <code>helper.pull</code>。完整定义在 <code>code/shared/protocol.ts</code> 和 <code>code/helper/proto.go</code>。</p>
+
+  <h2>连不上的时候</h2>
+  <table>
+    <thead><tr><th>胶囊或弹层里写的</th><th>原因</th><th>怎么办</th></tr></thead>
+    <tbody>
+      <tr><td>不可用</td><td>安装包里没有带助手，或者本机的助手起不来</td><td>用完整的应用包重装；开发环境要先 <code>npm run helper:build</code></td></tr>
+      <tr><td>连不上那台电脑上的助手（助手没在运行，或者端口不对）</td><td>助手没开、端口不对、防火墙拦了；经 SSH 隧道时是隧道没通</td><td>在那台电脑上把助手开起来；核对这个主机的「助手端口」；放行防火墙</td></tr>
+      <tr><td>配对码不对</td><td>后 6 位每 10 分钟换一次，或者看错了</td><td>照助手窗口上<strong>现在</strong>显示的输</td></tr>
+      <tr><td>这个配对码不是那台电脑的</td><td>输的是另一台电脑的配对码</td><td>核对一下连的是哪台主机</td></tr>
+      <tr><td>连上的助手和之前配对的不是同一个</td><td>那台电脑上的助手重装过（证书变了）</td><td>确认那台电脑没问题后，「重新配对」</td></tr>
+      <tr><td>那台电脑已经不记得这台设备了</td><td>助手的数据目录被清过</td><td>「忘记配对」之后重新输配对码</td></tr>
+      <tr><td>有文件没有传送：××× 超过那台电脑的单文件上限</td><td>文件太大</td><td>压缩、拆分，或者在那台电脑上用 <code>--max-file-mb</code> 调大上限</td></tr>
+      <tr><td>那台电脑上的助手现在连不上，它那边还记着这台设备</td><td>助手不在线时点了「忘记配对」</td><td>能连上时再忘一次，或者在那台电脑上删 <code>openvnc-helper.state/devices.json</code></td></tr>
+    </tbody>
+  </table>
+
+  <h2>验证情况</h2>
+  <ul>
+    <li><strong>助手的单元测试</strong>（Go）：16 项自动跑，覆盖配对码、令牌、帧格式、文件名净化、收件目录、完整的来回传、上限与传坏了的文件、忘记配对、重启后令牌还在、拉取文件夹。另有 1 项真实剪贴板读写测试，只在明确要求时跑。</li>
+    <li><strong>后端</strong>（<code>tests/test_clipshare.py</code>，14 项）：13 项随全套测试自动跑——绝大多数对着<strong>假的助手和假的桥接进程</strong>（它们和真的助手是两份独立实现，测的不只是「自己和自己说话」），其中一项对着<strong>真的 Go 助手</strong>、只读剪贴板走一遍配对 → 忘记配对 → 重启后令牌仍作废。另 1 项会改写这台 Mac 的真实剪贴板（对着真的助手配对、推送、拉回、忘记），明确要求时才跑，测完恢复原剪贴板。</li>
+    <li><strong>端到端</strong>：「文件剪贴板」分组 3 项，两头都是假的，不碰真实剪贴板。输错配对码的三种提示、自动推送、超限说明、进度显示、自动取回并放上剪贴板、重开不用配对、手动再传、忘记配对两头生效、助手没开 / 重试 / 换了证书。</li>
+    <li><strong>这台 Mac（Apple Silicon）上真实跑过</strong>：macOS 版助手读真实剪贴板、往真实剪贴板写文件；后端对着真的助手配对、把文件传过去（助手把它们放上真实剪贴板）、再取回来。</li>
+  </ul>
+  <div class="callout warn">
+<strong>还没有验证的</strong>
+<ul>
+  <li><strong>Windows 上的真实剪贴板</strong>：Windows 版助手只是交叉编译出来、静态检查过，没有在有桌面的 Windows 会话里跑过（这里的虚拟机只能跑无桌面会话）。资源管理器里「复制 → 粘贴」的实际效果需要手测。</li>
+  <li><strong>套着远程桌面的整条链路</strong>（见最上面的说明）。</li>
+  <li><strong>Intel Mac</strong>：macOS x64 版助手同样只是编出来了。</li>
+  <li><strong>助手没有签名和公证</strong>：Windows 上 SmartScreen、macOS 上 GateKeeper 都会拦第一次，需要手动放行。</li>
+  <li><strong>在访达 / 资源管理器里实际粘贴</strong>：助手写进剪贴板的是文件地址（和在那里点「拷贝」放上去的是同一种格式），但「粘贴」这一步没法自动化，需要手测。</li>
+  <li><strong>经 SSH 隧道连助手</strong>：代码是写好的（到助手的连接跟着隧道走），没有对应的测试。</li>
+</ul></div>
+
+</main>
+<script src="doc-helper.js"></script>
+</body>
+</html>

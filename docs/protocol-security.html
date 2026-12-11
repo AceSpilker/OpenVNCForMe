@@ -31,28 +31,55 @@
   <h2>低延迟渲染与自适应带宽</h2>
   <div class="diagram">
     <div class="dg-layer">
-      <div class="dg-tag dg-t-green">后端解码</div>
+      <div class="dg-tag dg-t-green">后端（Python）</div>
       <div class="dg-layer-body">
         <div class="dg-row">
           <div class="dg-box dg-c-green"><b>RFB Socket 读取</b><span>asyncio 非阻塞收包</span></div>
-          <div class="dg-h"><i>拆帧</i></div>
-          <div class="dg-box dg-c-green"><b>脏矩形合并</b><span>帧合并防积压</span></div>
-          <div class="dg-h"><i>二进制 WS</i></div>
-          <div class="dg-box dg-c-violet"><b>Web Worker 解码</b><span>createImageBitmap</span></div>
-          <div class="dg-h"><i>rAF 绘制</i></div>
-          <div class="dg-box dg-c-blue"><b>Canvas / WebGL</b><span>高分屏清晰渲染</span></div>
+          <div class="dg-h"><i>解码</i></div>
+          <div class="dg-box dg-c-green"><b>解码进帧缓冲</b><span>ZRLE 整块预读 + numpy</span></div>
+          <div class="dg-h"><i>记脏区</i></div>
+          <div class="dg-box dg-c-green"><b>收帧任务</b><span>立刻按帧率上限要下一帧</span></div>
+          <div class="dg-h"><i>等回执</i></div>
+          <div class="dg-box dg-c-violet"><b>投递任务</b><span>合并脏区 · 小帧明文 / 大帧 zlib</span></div>
+        </div>
+      </div>
+    </div>
+    <div class="dg-layer">
+      <div class="dg-tag dg-t-blue">渲染进程（Vue）</div>
+      <div class="dg-layer-body">
+        <div class="dg-row">
+          <div class="dg-box dg-c-blue"><b>二进制 WebSocket</b><span>OVF2：带「原始 / 压缩」标志</span></div>
+          <div class="dg-h"><i>解压</i></div>
+          <div class="dg-box dg-c-blue"><b>解压流</b><span>不经 Blob，少拷贝一次</span></div>
+          <div class="dg-h"><i>回执</i></div>
+          <div class="dg-box dg-c-blue"><b>putImageData</b><span>画完回一条回执</span></div>
         </div>
       </div>
     </div>
   </div>
 
   <ul>
-    <li><strong>不积压</strong>：每一路会话同一时刻最多只有一个 <code>FramebufferUpdateRequest</code> 在途，收到这一帧之后才按帧率上限节流并请求下一帧，画面永远不会越积越多。前端每渲染完一帧会回一条确认，只用来统计「渲染回执」耗时。</li>
+    <li><strong>不积压</strong>：每一路会话同一时刻最多只有一个 <code>FramebufferUpdateRequest</code> 在途，画面永远不会越积越多。0.2.0 起<strong>收帧和投递是两个任务</strong>：收到一帧就记下脏区，并马上按帧率上限向远程要下一帧，压缩、发送、渲染都不再拖慢「要帧」的节奏；投递任务等渲染进程回执了上一帧，才把合并后的脏区发出去。渲染进程慢的时候不会堆积过期帧。</li>
+    <li><strong>帧格式 OVF2</strong>：每帧带「原始 / 压缩」标志。小帧直接发明文，省掉两头的压缩和解压；大帧才用 zlib，压缩放到线程里做，不占事件循环。渲染进程解压不再经过 Blob 流。旧后端的 OVF1 帧仍然认得，前后端版本不一致也能出画面。</li>
+    <li><strong>ZRLE 解码提速</strong>：游程数据整块预读、按偏移量取数，去掉逐字节读和切片；游程瓦片里的单像素游程用 numpy 成批展开。新旧实现对拍过（随机数据逐像素一致）。</li>
     <li><strong>动态画质自适应</strong>：「智能自适应」档下，后端看「请求画面到收到画面」的耗时。画面在连续变化、而这一耗时持续超过 300 ms 时，降到 16 位色的省流像素格式；持续低于 80 ms 时再升回来。只统计画面正在变化的帧，桌面静止时偶尔等得久不算慢，不会误降。</li>
     <li><strong>高分屏与缩放</strong>：画布的内部分辨率始终等于远程分辨率，显示大小按缩放模式用 CSS 缩放（自适应、1:1、铺满），鼠标坐标按实际显示尺寸反算回远程坐标。</li>
   </ul>
 
-  <h2>跨平台键位映射与中文输入</h2>
+  <div class="callout note">
+<strong>实测（0.2.0，这台 Apple Silicon 的 Mac，演示服务端，帧率上限 60）</strong>
+<table>
+  <thead><tr><th>场景</th><th>改前</th><th>改后</th></tr></thead>
+  <tbody>
+    <tr><td>ZRLE · 1280×720</td><td>30.5 帧/秒（帧间隔中位数 32.1 ms，p95 40.0 ms）</td><td><strong>36.8 帧/秒</strong>（26.8 ms，p95 33.1 ms）</td></tr>
+    <tr><td>Raw · 1280×720</td><td>38.6 帧/秒（25.6 ms，p95 30.1 ms）</td><td><strong>47.3 帧/秒</strong>（21.2 ms，p95 25.8 ms）</td></tr>
+    <tr><td>Raw · 960×540</td><td>约 57.5 帧/秒（顶着上限）</td><td>约 57.5 帧/秒（顶着上限，没有退化）</td></tr>
+    <tr><td>只看后端解码 · 1920×1080 ZRLE</td><td>整帧 25.4 ms，局部 7.1 ms</td><td>整帧 <strong>6.7 ms</strong>，局部 <strong>2.8 ms</strong></td></tr>
+  </tbody>
+</table>
+数字来自同一台机器上改前、改后交替各跑几轮的基准脚本（<code>backend/tools/frame_bench.py</code>）。测试中偶尔出现的 300–700 ms 卡顿<strong>不是这条流水线造成的</strong>：测试进程是后台进程，这台 Mac 有人在使用时会被系统挂起（一次卡顿里实际只用了 44 ms CPU，却过了 493 ms），改前的流水线同样会出现。真实 VNC 服务器、真实网络上的流畅度还没量过。</div>
+
+  <h2>跨平台键位映射与键盘直通</h2>
   <table>
     <thead>
       <tr><th>本地 → 远程组合</th><th>默认键位策略</th><th>特殊处理</th></tr>
@@ -60,9 +87,16 @@
     <tbody>
       <tr><td><strong>macOS → Windows / Linux</strong></td><td>提供「办公模式（Cmd ↔ Ctrl）」与「原生模式（Cmd ↔ Win/Super）」一键切换</td><td>拦截本地 <code>Cmd+W / Cmd+Q / Cmd+Tab</code> 仅在全屏捕获时透传，避免误关客户端。</td></tr>
       <tr><td><strong>Windows → macOS</strong></td><td><code>Ctrl ↔ Cmd</code> 可选互换，<code>Alt ↔ Option</code></td><td>原生兼容 macOS 屏幕共享（ARD 认证与 Apple 键码）。</td></tr>
-      <tr><td><strong>中文输入法（IME）</strong></td><td>优先剪贴板同步 + 快捷「中文发送框」</td><td>按下快捷键呼出轻量悬浮输入框，本地流畅拼写中文后一键以 Unicode KeySym 或剪贴板注入远程。</td></tr>
+      <tr><td><strong>键盘直通（默认）</strong></td><td>按键原样发到远程，中文由<strong>远程自己的输入法</strong>输入</td><td>监听挂在文档上：点过工具条、选过菜单之后按键照样进远程；焦点在输入框、按钮、弹层、侧边面板上时不外发；输入法组词过程中的事件（<code>isComposing</code>）一律不发；已经发给远程的键即使中途焦点变了也会补发松开，远程不会卡键。</td></tr>
+      <tr><td><strong>发送中文文本（备用）</strong></td><td>原来的「中文输入」小框，只在远程没有中文输入法时用</td><td>在本地小框里打好一段文字，发送时以 Unicode KeySym 逐字敲进远程。</td></tr>
     </tbody>
   </table>
+
+  <h2>剪贴板：文字与文件</h2>
+  <ul>
+    <li><strong>文字</strong>：一直走 VNC 协议自己的剪贴板消息（<code>ServerCutText / ClientCutText</code>），双向同步。0.2.0 起渲染进程每 0.4 秒看一次本机剪贴板（原来是 2 秒），所有会话共用一个轮询器：复制之后不到一秒就发到每个远程，开着多少个会话都只读一次剪贴板。远程的变化写进本机剪贴板后不会再被发回远程。</li>
+    <li><strong>文件</strong>：VNC 协议传不了文件，靠被控机上的「OpenVNCForMe 助手」（一个 Go 小程序）。TLS 1.3 + 自签证书，<strong>配对码的前 16 位就是助手证书的指纹</strong>：对不上就一个字节都不发，中间人顶替不了。配对成功后拿到设备令牌，之后凭令牌连接，每次都核对指纹；证书变了（助手重装过）就拒绝，要重新配对。忘记配对时两台电脑都作废（<code>unpair</code>）。详见 <a href="clipboard-helper.html">跨系统剪贴板与远程助手</a>。</li>
+  </ul>
 
   <h2>端到端安全防线</h2>
   <ul>
@@ -72,7 +106,7 @@
         <li>原生内置 <strong>SSH 隧道</strong>（<code>asyncssh</code>），将明文 RFB 流量完全封装在 SSH2 加密通道内，无需公网暴露 5900 端口。</li>
       </ul>
     </li>
-    <li><strong>凭据零明文落盘</strong>：SQLite 数据库中绝不存储 VNC 密码、SSH 密码或私钥口令；全部通过操作系统安全存储（macOS Keychain / Windows Credential Manager）加密托管。</li>
+    <li><strong>凭据零明文落盘</strong>：SQLite 数据库中绝不存储 VNC 密码、SSH 密码、私钥口令和远程助手的设备令牌；全部通过操作系统安全存储（macOS Keychain / Windows Credential Manager，桌面上经 Electron safeStorage）加密托管。助手的令牌后端只在内存里持有。</li>
     <li><strong>应用主密码与自动锁屏</strong>：用户可选开启应用主密码（主密码以 scrypt 哈希保存在本地，忘记后无法找回；加密备份用 scrypt 派生密钥 + AES-256-GCM），空闲超时后自动模糊画面并锁定操作，防止离开工位时被他人操作生产主机。</li>
     <li><strong>最小权限与审计</strong>：本地 Python 服务仅绑定 <code>127.0.0.1</code> 且强制一次性 Token 校验；每次连接的起止时间、目标地址、文件传输清单均写入本地审计日志。</li>
   </ul>

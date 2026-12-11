@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * 打包（npm run dist）：在 `npm run build` 之后调用 electron-builder。
+ * 打包（npm run dist）：在 `npm run build` 之后调用 electron-builder，再把成果物收进发布目录。
  *
  * 只打「有引擎」的架构。PyInstaller 引擎只能在同架构的机器上构建（npm run engine:build），
  * 没有引擎的架构打出来的安装包缺侧车，装上会报「侧车引擎不存在」。
@@ -8,10 +8,19 @@
  *   - CI 先在各架构的机器上分别出引擎，再汇总到同一台打包机上 → 两个架构一起打，
  *     自动更新的 latest*.yml 才会同时覆盖两个架构。
  *
- * 默认 --publish never（只打包不发布）。发布由 CI 的 release 任务统一完成；
- * 如确需在打包时直接发布，可显式传 `--publish always`。
+ * 默认 --publish never（只打包不发布）。发布见 scripts/publish-release.mjs。
  *
- * `npm run dist -- --verify-only [--release-dir <目录>]`：不打包，只核对现成产物里的引擎（排查用）。
+ * 目录（规则和说明的唯一来源是 release.config.jsonc）：
+ *   - electron-builder 先输出到暂存目录 code/dist/stage；
+ *   - 核对通过后，把安装包、zip、blockmap、latest*.yml 收进 releases/<版本>/<当前系统的平台>/；
+ *     解包目录留在暂存目录里给冒烟（npm run smoke -- --app）用；
+ *   - 重新生成 releases/<版本>/manifest.json 和 SHA256SUMS.txt（按硬盘上实际有的文件，含别的平台和助手）。
+ *   安装包不进 Git（见 .gitignore），发布目录里提交的只有清单类文件。
+ *
+ * 用法：
+ *   npm run dist                                  打包 + 核对 + 收集 + 清单
+ *   npm run dist -- --verify-only [--release-dir <目录>]   不打包，只核对现成产物里的引擎（排查用）
+ *   npm run release:manifest                      不打包，只按硬盘上的文件重新生成清单
  *
  * 打包完成后逐个架构核对应用包里的引擎：electron-builder 漏带文件时只打警告、照样退出 0，
  * 不核对就会打出「装上连不上任何主机」的包。核对分三层：
@@ -28,9 +37,13 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { checkGitRules, hostPlatformKey, loadReleaseConfig, versionDir } from './release-config.mjs';
+import { collectArtifacts, writeManifest } from './release-manifest.mjs';
 
 const CODE_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const DIST = path.join(CODE_ROOT, 'dist');
+/** electron-builder 的输出目录（暂存）：核对、冒烟都在这里做，成果物再收进发布目录 */
+const STAGE_DIR = path.join(DIST, 'stage');
 const CONFIG = path.join(CODE_ROOT, 'electron', 'builder', 'electron-builder.yml');
 const BUILDER_CLI = path.join(CODE_ROOT, 'node_modules', 'electron-builder', 'cli.js');
 const PRODUCT = 'OpenVNCForMe';
@@ -217,15 +230,29 @@ function verifyMacArtifacts(releaseDir, expectedByArch) {
 }
 
 const verifyOnly = process.argv.includes('--verify-only');
+const manifestOnly = process.argv.includes('--manifest-only');
 const STARTED_AT = Date.now(); // 打完以后只核对这次新产出的 DMG 和 zip
 
-// --release-dir <目录>：核对别处的产物目录（排查用，配合 --verify-only），默认是仓库根的 dist/release
+const releaseConfig = loadReleaseConfig();
+
+// --manifest-only：不打包，只按 releases/<版本>/ 里现有的文件重新生成清单（比如别的平台打完包之后汇总）
+if (manifestOnly) {
+  await writeManifest(releaseConfig);
+  const ruleProblems = checkGitRules(releaseConfig);
+  if (ruleProblems.length > 0) fail(`发布目录和配置对不上：\n${ruleProblems.join('\n')}`);
+  process.exit(0);
+}
+
+// --release-dir <目录>：核对别处的产物目录（排查用，配合 --verify-only），默认是 electron-builder 的暂存目录
 const releaseFlag = process.argv.indexOf('--release-dir');
 const releaseDirArg = releaseFlag >= 0 ? process.argv[releaseFlag + 1] : null;
 if (releaseFlag >= 0 && (!releaseDirArg || releaseDirArg.startsWith('--'))) fail('--release-dir 后面要跟一个目录');
 
 if (!fs.existsSync(BUILDER_CLI)) fail('未找到 electron-builder，请先运行 npm ci');
 if (!verifyOnly && !fs.existsSync(path.join(DIST, 'renderer', 'index.html'))) fail('未找到构建产物，请先运行 npm run build');
+if (hostPlatformKey(releaseConfig) === null) {
+  fail(`这台机器的系统（${process.platform}）不在 release.config.jsonc 的 platforms 里，没有对应的成果物文件夹`);
+}
 
 const arches = Object.entries(ARCH_BY_DIR)
   .filter(([dir]) => fs.existsSync(path.join(DIST, dir, 'openvnc-engine', ENGINE_NAME)))
@@ -237,7 +264,15 @@ if (arches.length === 0) {
 const publishFlag = process.argv.indexOf('--publish');
 const publish = publishFlag >= 0 && process.argv[publishFlag + 1] ? process.argv[publishFlag + 1] : 'never';
 
-const args = ['--config', CONFIG, ...arches.map((a) => `--${a}`), '--publish', publish];
+// 输出目录用命令行覆盖（--config.<项>=<值>），electron-builder.yml 里不写死：暂存目录是这台机器上的事
+const args = [
+  '--config',
+  CONFIG,
+  `--config.directories.output=${STAGE_DIR}`,
+  ...arches.map((a) => `--${a}`),
+  '--publish',
+  publish,
+];
 if (verifyOnly) {
   console.log(`[dist] 只核对不打包：架构 ${arches.join('、')}`);
 } else {
@@ -248,7 +283,7 @@ if (verifyOnly) {
 }
 
 // electron-builder 漏带文件时只打警告、照样退出 0。所以打完必须逐个架构核对引擎：先确认它在，再逐项比对。
-const RELEASE_DIR = releaseDirArg ? path.resolve(releaseDirArg) : path.resolve(CODE_ROOT, '..', 'dist', 'release');
+const RELEASE_DIR = releaseDirArg ? path.resolve(releaseDirArg) : STAGE_DIR;
 const IS_MAC = process.platform === 'darwin';
 const expectedByArch = new Map();
 let problems = [];
@@ -289,4 +324,15 @@ for (const arch of expectedByArch.keys()) {
     `[dist] 已核对 ${arch} 应用包内的引擎（${expectedByArch.get(arch).size} 项逐项一致，只带了自己架构的引擎${IS_MAC ? '，DMG 和 zip 里也一致' : ''}）`,
   );
 }
-console.log(`[dist] 完成，产物目录：${RELEASE_DIR}`);
+if (verifyOnly) {
+  console.log(`[dist] 核对完成：${RELEASE_DIR}`);
+  process.exit(0);
+}
+
+// 核对通过才收集：有问题的包不进发布目录
+const collected = collectArtifacts(releaseConfig, RELEASE_DIR);
+await writeManifest(releaseConfig);
+const ruleProblems = checkGitRules(releaseConfig);
+if (ruleProblems.length > 0) fail(`发布目录和配置对不上：\n${ruleProblems.join('\n')}`);
+console.log(`[dist] 完成：${collected.length} 个成果物已收进 ${path.relative(process.cwd(), versionDir(releaseConfig))}`);
+console.log('[dist] 解包目录留在暂存目录供冒烟使用：npm run smoke -- --app');

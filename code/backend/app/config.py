@@ -2,7 +2,10 @@
 
 所有可调项都通过环境变量注入，由 Electron 主进程在拉起后端时设置；
 单独调试（python -m app.main）时自动生成 token 并打印到 stdout。
+
+版本号不在手写的代码里：唯一来源是 code/release.config.jsonc，由 npm run version:sync 同步到 app/_version.py。
 """
+
 from __future__ import annotations
 
 import os
@@ -11,8 +14,12 @@ import sys
 from pathlib import Path
 
 APP_NAME = "OpenVNCForMe"
-VERSION = "0.1.0"
 TOKEN_HEADER = "X-App-Token"
+
+try:
+    from app._version import VERSION
+except ImportError as exc:  # pragma: no cover - 只在生成的文件被删掉时才会走到
+    raise ImportError("找不到 app/_version.py（版本号由它提供）。请在 code/ 下运行 npm run version:sync 重新生成") from exc
 
 
 def data_dir() -> Path:

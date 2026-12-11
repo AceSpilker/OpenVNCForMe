@@ -10,8 +10,9 @@ copyright: Copyright © 2026 AceSpilker
 
 directories:
   buildResources: electron/builder
-  # 产物输出到仓库根的 dist/release（CI 直接上传该目录）
-  output: ../dist/release
+  # electron-builder 的输出目录是暂存目录（相对 code/）：scripts/dist.mjs 核对引擎、npm run smoke -- --app 冒烟都在这里做。
+  # 核对通过后 dist.mjs 才把安装包收进 releases/<版本>/<平台>/。dist.mjs 运行时还会用命令行参数把这里再指定一次。
+  output: dist/stage
 
 asar: true
 

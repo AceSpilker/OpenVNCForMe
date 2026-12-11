@@ -1,0 +1,10 @@
+bda5305e8050333473a0919b5569c76c87fa4ebbf786c7fce254cb382f457ac8  windows/latest.yml
+28fb53853e275ef947f4c6e6ae872f36eabb6b1fd2c2d6082959789666f7f9e0  windows/OpenVNCForMe-0.1.0-arm64.exe
+519e3a0097c78f8d77b8121374c170354859cfab5272baae7bb9f8567716e228  windows/OpenVNCForMe-0.1.0-x64.exe
+08d049be11ef0cd49cd29b7065fb44db8830235d5bc0729fbc560758bbaf0e73  windows/OpenVNCForMe-0.1.0.exe
+52a717cd14fa38058bdaf4619bb9be90500c99c1b107e61d3dfb32abcf487e7b  windows/OpenVNCForMe-Setup-0.1.0-arm64.exe
+8889ffe5fde7db8b26aae5d179a4943cb6258bc137322d4561eefc0a5ed16abb  windows/OpenVNCForMe-Setup-0.1.0-arm64.exe.blockmap
+f736417f328df31eb9b0f248f4938e567b6a36f2a7f96156a835a30d9f9a6676  windows/OpenVNCForMe-Setup-0.1.0-x64.exe
+cd76c187f70d22e1b0f3f2e2d026ff09765e48779d96ca59eed8020c6a5d8544  windows/OpenVNCForMe-Setup-0.1.0-x64.exe.blockmap
+18dcdfab87e2c579c922cc756d8ea92cac3c12ccf216e2d43a7605e6a90c19ec  windows/OpenVNCForMe-Setup-0.1.0.exe
+7736676a31af7327b78e97f142f8055d331098a00e958cdb6d6c85daa2ecb4d5  windows/OpenVNCForMe-Setup-0.1.0.exe.blockmap

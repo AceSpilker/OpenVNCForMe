@@ -26,3 +26,10 @@
 *.dll binary
 *.node binary
 *.blockmap binary
+
+# 发布目录里的清单文件由打包脚本生成：按文本存、一律 LF。macOS 和 Windows 打包机上生成的要逐字节一样，
+# 校验值文件和清单才不会因为换行符在两台机器之间显示出无意义的差异。
+releases/**/*.json text eol=lf
+releases/**/*.txt text eol=lf
+releases/**/*.md text eol=lf
+releases/**/*.yml text eol=lf

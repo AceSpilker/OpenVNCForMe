@@ -1,0 +1,110 @@
+/**
+ * OpenVNCForMe 版本与发布配置 —— 唯一来源。
+ *
+ * 改这里的版本号，然后运行 `npm run version:sync`（构建类命令会自动先同步一次）：
+ *   - package.json、package-lock.json 的 version
+ *   - shared/version.ts（界面显示的版本）、backend/app/_version.py（后端报的版本）
+ *   - releases/<版本>/RELEASE_NOTES.md、README.md
+ * `npm run version:check` 只校验不同步，测试和 CI 用它。
+ *
+ * 写法：标准 JSON 加行注释和块注释；不支持尾逗号（保持任何 JSON 工具改完还能用）。
+ * 文档中心：docs/packaging.html。
+ */
+{
+  // ============================== 版本 ==============================
+  // 语义化版本号（主.次.修订）：加功能升次版本号，修问题升修订号。
+  // 每个版本在 releases/ 下有一个同名文件夹，所有平台的成果物都放在里面。
+  "version": "0.2.0",
+
+  // 版本代号，展示用，可以留空
+  "codename": "",
+
+  // 发布说明：生成 releases/<版本>/RELEASE_NOTES.md。
+  // 每一项都写成给使用的人看的一句话；「未验证」要如实写，不把「写了代码」当成「验证过」。
+  "releaseNotes": {
+    // 一两句话概括这个版本
+    "summary": "远程桌面全屏与 F11、滚轮速度、按键原样直通、画面更流畅、按钮对齐；跨系统剪贴板可以同步文字和文件（含嵌套远程桌面）；打包规则重定。",
+
+    // 这个版本的变化，每条一项
+    "changes": [
+      "全屏：点「全屏」后只有远程桌面铺满整屏，标题栏、标签栏都不再占位置；悬浮工具条鼠标静止后自动隐藏。Windows / Linux 按 F11 切换，macOS 按 ⌃⌘F（F11 默认被系统「显示桌面」占用，说明见文档）。",
+      "滚轮：按滚动幅度换算成远程的滚动格数，触控板和鼠标快速滚动不再一格一格地挪。设置 → 会话与画质里新增「滚轮速度」（1–10 倍）。",
+      "键盘：按键原样发到远程，中文由远程电脑自己的输入法输入。点过工具条、关掉弹窗之后按键照常进远程，不用再点一下远程画面。原来的「中文输入」小框改名为「发送中文文本（备用）」，只在远程没有中文输入法时用。",
+      "画面：收帧和投递解耦，渲染慢时不再堆积过期帧；小帧不再压缩解压；ZRLE 解码去掉逐字节读取。",
+      "按钮：图标和文字统一垂直居中。",
+      "文件剪贴板：配对「OpenVNCForMe 助手」之后，在本机复制文件就能直接粘贴到远程电脑，反向也一样；经 Windows 远程桌面嵌套使用时同样可用。",
+      "打包：版本号统一由本文件管理；成果物统一放进 releases/<版本>/<平台>/；安装包不进 Git（只提交清单），发布到 GitHub Releases。"
+    ],
+
+    // 已知问题（能复现、暂时没修的）
+    "knownIssues": [],
+
+    // 这个版本没有条件验证的部分
+    "unverified": [],
+
+    // 需要人工确认的部分
+    "manualChecks": []
+  },
+
+  // ============================== 产物目录 ==============================
+  // 成果物根目录，相对仓库根目录。每个版本一个文件夹：releases/<版本>/
+  "releasesDir": "releases",
+
+  // 各平台的文件夹和打包机。dist.mjs 在哪种系统上跑，就把成果物收进哪个文件夹。
+  //   host  ：打包机的系统（Node 的 process.platform）
+  //   label ：清单和说明里用的名字
+  "platforms": {
+    "macos": { "label": "macOS", "host": "darwin" },
+    "windows": { "label": "Windows", "host": "win32" },
+    // 远程助手：和打包机无关，一次交叉编译出全部平台
+    "helper": { "label": "远程助手" }
+  },
+
+  // electron-builder 打完以后，哪些文件算成果物（从暂存目录收进 releases/）。
+  // 解包目录（mac/、win-unpacked/ 等）不算，留在 code/dist/stage 供冒烟使用。
+  "deliverables": ["*.dmg", "*.zip", "*.exe", "*.blockmap", "latest*.yml"],
+
+  // 哪些成果物提交进 Git，其余只留在本机硬盘上，发布到 GitHub Releases。
+  // 安装包都超过 GitHub 单文件 100 MB 的上限，所以不在这里。
+  // 远程助手的 zip 很小，被控机上用一个链接就能下载，所以进 Git。
+  // 相对 releases/<版本>/ 的路径写法；.gitignore 里对应一组规则，由 version:check 核对两边一致。
+  "trackedInGit": [
+    "README.md",
+    "RELEASE_NOTES.md",
+    "manifest.json",
+    "SHA256SUMS.txt",
+    "*/manifest.json",
+    "*/latest*.yml",
+    "helper/*.zip"
+  ],
+
+  // 进 Git 的单个文件大小上限（字节）。超过它的文件不允许提交：version:check 和 dist 都会拦。
+  "trackedMaxBytes": 20971520,
+
+  // ============================== 远程助手 ==============================
+  // 运行在被控机上的小程序（code/helper，Go）：让文件像文字一样跨系统复制粘贴。
+  // 这里只放和发布有关的项；协议与安全设计见 docs/clipboard-helper.html。
+  "helper": {
+    // 显示名
+    "name": "OpenVNCForMe-Helper",
+    // 可执行文件名（Windows 上自动加 .exe）
+    "binary": "openvnc-helper",
+    // 默认监听端口。连接里可以单独改（helperPort）
+    "defaultPort": 15900,
+    // 要编译出的平台。目录名用 <os>-<arch>，应用包里带本机的那一个
+    "targets": [
+      { "os": "windows", "arch": "amd64", "label": "Windows x64" },
+      { "os": "windows", "arch": "arm64", "label": "Windows ARM64" },
+      { "os": "darwin", "arch": "arm64", "label": "macOS Apple Silicon" },
+      { "os": "darwin", "arch": "amd64", "label": "macOS Intel" }
+    ]
+  },
+
+  // ============================== 自动更新 ==============================
+  // electron-updater 的更新源。安装包发布到 GitHub Releases 之后「检查更新」才有东西可查。
+  "update": {
+    "provider": "github",
+    "owner": "AceSpilker",
+    "repo": "OpenVNCForMe"
+  }
+}

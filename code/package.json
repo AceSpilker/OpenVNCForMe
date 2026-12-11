@@ -1,7 +1,7 @@
 {
   "name": "openvncforme",
   "productName": "OpenVNCForMe",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "description": "OpenVNCForMe —— 中国版现代化 VNC 客户端（Electron + Vue 3 + Python）",
   "author": "AceSpilker",
@@ -11,6 +11,12 @@
     "node": ">=22"
   },
   "scripts": {
+    "version:sync": "node scripts/release-config.mjs --write",
+    "version:check": "node scripts/release-config.mjs --check",
+    "pretypecheck": "npm run version:sync",
+    "prebuild": "npm run version:sync",
+    "preengine:build": "npm run version:sync",
+    "pretest": "npm run version:check",
     "typecheck": "vue-tsc --noEmit -p frontend/tsconfig.json && tsc --noEmit -p electron/tsconfig.json",
     "build:renderer": "vite build --config frontend/vite.config.ts",
     "build:electron": "tsc -p electron/tsconfig.json",
@@ -23,7 +29,9 @@
     "start": "electron .",
     "smoke": "node scripts/smoke.mjs",
     "e2e": "node e2e/run.mjs",
-    "dist": "npm run build && node scripts/dist.mjs"
+    "dist": "npm run build && node scripts/dist.mjs",
+    "release:manifest": "node scripts/dist.mjs --manifest-only",
+    "release:publish": "node scripts/publish-release.mjs"
   },
   "dependencies": {
     "@element-plus/icons-vue": "2.3.2",

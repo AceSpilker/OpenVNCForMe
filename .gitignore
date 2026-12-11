@@ -3,8 +3,22 @@ node_modules/
 code/node_modules/
 code/dist/
 code/dist-electron/
-dist/
 *.log
+
+# 发布目录：安装包不进 Git（GitHub 单文件上限 100 MB），只提交清单类文件。
+# 安装包留在打包机的这个文件夹里，发布时作为附件传到 GitHub Releases。
+# 哪些进 Git 由 code/release.config.jsonc 的 trackedInGit 决定，npm run version:check 会核对这里和它一致。
+#   releases/**/*      先全部忽略（文件和目录）
+#   !releases/**/      再把目录放回来：父目录被忽略时，里面的文件没法单独放行
+releases/**/*
+!releases/**/
+!releases/README.md
+!releases/**/README.md
+!releases/**/RELEASE_NOTES.md
+!releases/**/manifest.json
+!releases/**/SHA256SUMS.txt
+!releases/**/latest*.yml
+!releases/**/helper/*.zip
 
 # Python
 __pycache__/
@@ -21,3 +35,4 @@ code/backend/.data/
 Thumbs.db
 .idea/
 .vscode/
+.zcode/

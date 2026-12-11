@@ -6,10 +6,10 @@
  *   npm run dist && npm run smoke -- --app                          # electron-builder 打出来的真实应用
  *
  * 流程：
- *   1. 起一台演示 VNC 服务端（tools/demo_server，只监听本机，端口由系统随机分配，避开 5900 等常用端口）；
+ *   1. 起一台演示 VNC 服务端（tools.demo_server，只监听本机，端口由系统随机分配，避开 5900 等常用端口）；
  *   2. 以 OPENVNC_SMOKE=1、OPENVNC_SMOKE_TARGET=127.0.0.1:<端口> 启动应用：
  *      - 默认：node_modules 里的 Electron 加载本项目，OPENVNC_ENGINE 指向 dist/engine-<arch> 的引擎；
- *      - --app：直接运行 ../dist/release 里打包好的应用可执行文件（验证的是真正要发布的东西）；
+ *      - --app：直接运行 dist/stage 里打包好的应用（解包目录，electron-builder 的暂存输出，真正要发布的内容）；
  *   3. 主进程冒烟逻辑通过后退出码 0；任何一步失败退出码非 0，原因以 [smoke] fail 开头打印。
  *
  * 端口 5900 在 macOS 上是系统自带的「屏幕共享」，这里绝不使用。
@@ -21,7 +21,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const CODE_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const RELEASE_DIR = path.resolve(CODE_ROOT, '..', 'dist', 'release');
+/** electron-builder 的暂存输出目录（scripts/dist.mjs 把它收进 releases/<版本>/，解包目录留在这里） */
+const RELEASE_DIR = path.resolve(CODE_ROOT, 'dist', 'stage');
 const IS_WIN = process.platform === 'win32';
 const IS_MAC = process.platform === 'darwin';
 const ARCH_DIR = process.arch === 'arm64' ? 'engine-arm64' : 'engine-x64';

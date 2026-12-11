@@ -20,6 +20,7 @@ import helpers as H
 from conftest import connections_to, describe_left
 from fake_vnc import FakeVnc
 from test_decoders import solid
+from app.config import VERSION
 from app.rfb import const as C
 from app.rfb.auth import certificate_fingerprint
 from app.rfb.pixelformat import RGB565
@@ -121,7 +122,7 @@ async def test_health_and_token(client: httpx.AsyncClient, server: LiveServer):
     response = await client.get("/api/health")
     assert response.status_code == 200
     body = response.json()
-    assert body["ok"] is True and body["version"] and body["python"].startswith("3.") and body["ssh"] is True
+    assert body["ok"] is True and body["version"] == VERSION and body["python"].startswith("3.") and body["ssh"] is True
 
     anonymous = httpx.AsyncClient(base_url=server.base_url)
     refused = await anonymous.get("/api/connections")

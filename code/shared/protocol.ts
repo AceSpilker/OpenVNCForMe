@@ -10,7 +10,11 @@
  *  - WebSocket 是二进制流 + 少量 JSON 文本帧，格式见文件末尾「WebSocket 协议」。
  */
 
-export const APP_VERSION = '0.1.0';
+/**
+ * 应用版本号。唯一来源是 code/release.config.jsonc，由 scripts/release-config.mjs 同步到 shared/version.ts
+ * （npm run version:sync）；这里转出去，原来按本文件导入的地方不用改。
+ */
+export { APP_VERSION } from './version';
 
 /* ============================ 数据模型 ============================ */
 

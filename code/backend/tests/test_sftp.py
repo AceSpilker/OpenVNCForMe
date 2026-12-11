@@ -82,10 +82,12 @@ async def lab(tmp_path, monkeypatch):
         port = sshd.get_port()
         response = await connect(http, port)
         assert response.status_code == 201, response.text
-        yield Lab(http, live, response.json()["handle"], root, sshd, port)
+        current = Lab(http, live, response.json()["handle"], root, sshd, port)
+        yield current
     await live.stop()
-    sshd.close()
-    await sshd.wait_closed()
+    # 关「当前的」服务端：测试可能中途换过主机密钥重启（restart_with_new_host_key），最初的那个已经关掉了
+    current.sshd.close()
+    await current.sshd.wait_closed()
 
 
 async def connect(http: httpx.AsyncClient, port: int, **overrides) -> httpx.Response:

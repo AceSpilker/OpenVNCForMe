@@ -17,7 +17,7 @@ import uvicorn
 from websockets.asyncio.client import connect as ws_connect
 
 import helpers as H
-from conftest import open_transports
+from conftest import connections_to, describe_left
 from fake_vnc import FakeVnc
 from test_decoders import solid
 from app.rfb import const as C
@@ -499,7 +499,8 @@ async def test_session_auth_errors(client: httpx.AsyncClient, securities, extra_
         for key, value in extra.items():
             assert detail[key] == value
         assert (await client.get("/api/sessions")).json() == [], "失败的会话不应残留"
-        assert open_transports() == [], "握手没走完，到对方的连接必须马上断开，不能等垃圾回收"
+        left = await connections_to(vnc.port)
+        assert left == [], "握手没走完，到对方的连接必须马上断开，不能等垃圾回收：" + describe_left(left)
 
 
 async def test_auth_defaults_to_auto(client: httpx.AsyncClient):
@@ -552,7 +553,8 @@ async def test_session_network_errors(client: httpx.AsyncClient):
     finally:
         garbage.close()
         await garbage.wait_closed()
-    assert open_transports() == [], "握手没走完，到对方的连接必须马上断开，不能等垃圾回收"
+    left = await connections_to(port)
+    assert left == [], "握手没走完，到对方的连接必须马上断开，不能等垃圾回收：" + describe_left(left)
 
 
 async def test_adhoc_session(client: httpx.AsyncClient):
@@ -576,7 +578,8 @@ async def test_certificate_trust_is_persisted(client: httpx.AsyncClient, cert_fi
         assert first.status_code == 409
         detail = first.json()["detail"]
         assert detail["code"] == "untrusted_cert" and detail["fingerprint"] == fingerprint and detail["firstTime"] is True
-        assert open_transports() == [], "等用户确认证书的这一次连接已经断开，不能一直挂着"
+        left = await connections_to(vnc.port)
+        assert left == [], "等用户确认证书的这一次连接已经断开，不能一直挂着：" + describe_left(left)
 
         trusted = await client.post("/api/sessions", json={"connectionId": host["id"], "password": "pw", "trustFingerprint": True})
         assert trusted.status_code == 201, trusted.text

@@ -139,9 +139,9 @@
   <div class="callout note">
 <strong>验证情况</strong>（2026-12-11）<br>
 ① <strong>macOS Apple Silicon</strong>：本机完整走通。<code>npm run dist</code> 打出 <code>OpenVNCForMe-0.1.0-arm64-mac.dmg</code> 和 zip，打完逐项核对包里的引擎（155 项一致），再对打出来的应用做冒烟：启动、后端就绪、连上演示主机出画面。<br>
-② <strong>Windows 的打包配置</strong>：PyInstaller 引擎不能跨平台构建，所以先在 Mac 上用占位文件顶替引擎，把 Windows 的打包流程完整试打了一遍。x64 和 arm64 各一套都能打出来：应用主程序、安装包、便携版里嵌入的图标是这份设计（16 → 256 共 7 档，和 <code>icon.ico</code> 逐档一致），版本信息正确，每个包只带自己架构的引擎。窗口样式（去掉系统边框、标题栏里自己画按钮）是把窗口强制成无边框来模拟核对的：布局正常，最小化 / 最大化 / 还原点了都有反应。<br>
-③ <strong>CI 工作流</strong>：还没有在 GitHub 上实际运行过。推送前核对过的：用到的 runner 名称和 action 版本都存在（修掉了一处不存在的版本标签）；锁定的 39 个 Python 依赖里 9 个带二进制扩展的（numpy、pillow、cryptography、bcrypt 等）都有 Python 3.12 的 Windows x64 / arm64 现成包，云端不用编译；把要提交的文件导出到干净目录，按工作流同样的步骤和环境变量在本机走了一遍（<code>npm ci</code>、装依赖、类型检查、后端 219 项测试、构建引擎），全部通过。<br>
-<strong>还没验证的</strong>：真正的 Windows 引擎没有构建过，Windows 安装包没有在 Windows 上安装和运行过，后端测试也没有在 Windows 上跑过；Intel Mac 同样没有环境。用鼠标拖动标题栏移动窗口（macOS 和 Windows 共用同一段声明）没有自动化验证，调试协议合成的事件走不到系统处理拖动的那一步。<br>
+② <strong>Windows：在一台 Windows 11（ARM64）虚拟机里真实构建</strong>。arm64 引擎原生构建（146 个文件）；PyInstaller 没有 x64 版的 ARM64 构建，x64 引擎用官方 x64 版 Python 3.12 在 Windows 的二进制仿真下构建（148 个文件），两个引擎的每个 .exe / .dll / .pyd 都逐一核对过 PE 架构（70 个全 ARM64、72 个全 x64）。<code>npm run dist</code> 打出全部六个包：x64、arm64、二合一的安装包（Setup，151 / 162 / 313 MB）与便携版（136 / 146 / 282 MB），打完逐项核对两个解包目录里的引擎（146 / 148 项逐项一致，各只带自己架构的引擎）。安装包经局域网传回 Mac，每个文件的 SHA-256 与虚拟机侧记录一致。构建用的免安装工具（Node、Python、uv）下载时都核对过官方校验值；前端构建需要微软 VC++ 运行库，装的是微软官方安装包（装前核对了数字签名）。<br>
+③ <strong>CI 工作流</strong>：已在 GitHub 上实际运行过一轮（第三轮）。四个引擎任务全部通过（包括 Windows 两个架构的 PyInstaller 引擎）；云端 Windows 打包实际打出了三个 Setup 安装包（在打便携版时按需要手动取消）；同一轮在云端的 macOS 上暴露出三个问题——「握手失败后不留连接」的断言误报、没配签名证书时 macOS 打包失败、Windows 测试卡死——都已修复并在虚拟机里验证（见 roadmap 的「为 Windows 构建排查时发现并已修掉的问题」）。修复后的代码还没有作为完整一轮在云端跑过。<br>
+<strong>还没验证的</strong>：Windows 安装包没有在桌面会话里安装、运行过——打包后的应用冒烟只能在虚拟机无桌面的 SYSTEM 会话里跑（GPU 进程起不来，后端就绪信号没等到；这是无桌面环境的限制，CI 里的冒烟因此保持「不阻断」）；Intel Mac 没有环境。用鼠标拖动标题栏移动窗口（macOS 和 Windows 共用同一段声明）没有自动化验证，调试协议合成的事件走不到系统处理拖动的那一步。<br>
 <strong>签名与公证</strong>：没有证书，只验证了「没有凭据时自动跳过、照常打包」。安装包没有签名：Windows 上首次运行会出现 SmartScreen 的「Windows 已保护你的电脑」，要点「更多信息 → 仍要运行」；macOS 上会被 Gatekeeper 拦截。</div>
 
 </main>

@@ -87,13 +87,15 @@ def test_backend_ignores_stdin_unless_asked(tmp_path: Path):
 
 def test_stdio_is_switched_to_utf8(monkeypatch):
     """桌面壳按 UTF-8 读后端的输出，后端就得按 UTF-8 写。
-    模拟中文 Windows：输出流一开始用的是 GBK，切换后写出去的中文是 UTF-8 字节。"""
+    模拟中文 Windows：输出流一开始用的是 GBK，切换后写出去的中文是 UTF-8 字节。
+    newline 写死成 "\n"：真实输出在 Windows 上会把 \n 翻成 \r\n，那跟编码无关（桌面壳按行读，
+    两种都认），这条只验编码切换。"""
     import io
 
     from app import main as backend_main
 
     raw = io.BytesIO()
-    stream = io.TextIOWrapper(raw, encoding="gbk", write_through=True)
+    stream = io.TextIOWrapper(raw, encoding="gbk", newline="\n", write_through=True)
     monkeypatch.setattr(sys, "stdout", stream)
     monkeypatch.setattr(sys, "stderr", stream)
 

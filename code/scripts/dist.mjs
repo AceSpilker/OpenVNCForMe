@@ -39,6 +39,32 @@ const ENGINE_NAME = process.platform === 'win32' ? 'openvnc-engine.exe' : 'openv
 /** 引擎目录名 → electron-builder 的架构参数 */
 const ARCH_BY_DIR = { 'engine-arm64': 'arm64', 'engine-x64': 'x64' };
 
+/** 签名 / 公证的凭据变量。值为空字符串时当作没配置（见 buildEnv） */
+const SIGNING_ENV = [
+  'CSC_LINK',
+  'CSC_KEY_PASSWORD',
+  'CSC_INSTALLER_LINK',
+  'CSC_INSTALLER_KEY_PASSWORD',
+  'APPLE_ID',
+  'APPLE_APP_SPECIFIC_PASSWORD',
+  'APPLE_TEAM_ID',
+];
+
+/**
+ * 给 electron-builder 的环境变量：签名 / 公证的凭据如果是空字符串，就从环境里拿掉。
+ *
+ * CI 里通常写成 `CSC_LINK: ${{ secrets.CSC_LINK }}`，没配这个 secret 时变量存在但为空。electron-builder 认为
+ * 空字符串是一个合法的值（源码注释：allow to specify as empty string），于是把空字符串当成证书链接去解析，
+ * 解析出来是工程目录本身，打包直接报「<工程目录> not a file」。拿掉以后它才按「没有证书」走，打未签名包。
+ */
+function buildEnv() {
+  const env = { ...process.env };
+  const empty = SIGNING_ENV.filter((name) => env[name] !== undefined && env[name].trim() === '');
+  for (const name of empty) delete env[name];
+  if (empty.length > 0) console.log(`[dist] 签名 / 公证变量为空字符串，按未配置处理（打未签名包）：${empty.join('、')}`);
+  return env;
+}
+
 function fail(message, code = 1) {
   process.stderr.write(`[dist] 错误：${message}\n`);
   process.exit(code);
@@ -216,7 +242,7 @@ if (verifyOnly) {
   console.log(`[dist] 只核对不打包：架构 ${arches.join('、')}`);
 } else {
   console.log(`[dist] 打包架构：${arches.join('、')}（只打有引擎的架构）；发布策略：${publish}`);
-  const result = spawnSync(process.execPath, [BUILDER_CLI, ...args], { cwd: CODE_ROOT, stdio: 'inherit' });
+  const result = spawnSync(process.execPath, [BUILDER_CLI, ...args], { cwd: CODE_ROOT, stdio: 'inherit', env: buildEnv() });
   if (result.error) fail(result.error.message);
   if (result.status !== 0) process.exit(result.status ?? 1);
 }

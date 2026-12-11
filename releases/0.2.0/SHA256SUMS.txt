@@ -1,0 +1,4 @@
+a87cb594f26e8a14ebc9b8753045c3f0d88b0b939c56cef2f54df62a4ef63308  helper/OpenVNCForMe-Helper-0.2.0-macos-arm64.zip
+e3c593631c3b44dd624f842b34c6427decd80c7b1753ba4bb6cb815b39292747  helper/OpenVNCForMe-Helper-0.2.0-macos-x64.zip
+98f6b1d730dc443dfeafaf5c773f183fb38c2d1cf4a303ea0a5a516089f141dd  helper/OpenVNCForMe-Helper-0.2.0-windows-arm64.zip
+e45999fe665edce2c6404bec26feede7d99e1989b18a731fdc79ab9e71465f19  helper/OpenVNCForMe-Helper-0.2.0-windows-x64.zip

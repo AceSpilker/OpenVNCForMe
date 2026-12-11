@@ -107,8 +107,17 @@ export function loadReleaseConfig() {
   if (typeof helper !== 'object' || helper === null) fail('helper 必须是对象');
   if (typeof helper.binary !== 'string' || !helper.binary) fail('helper.binary 必须是非空字符串');
   if (!Array.isArray(helper.targets) || helper.targets.length === 0) fail('helper.targets 必须是非空数组');
+  const helperDirs = new Set();
   for (const target of helper.targets) {
     if (typeof target?.os !== 'string' || typeof target?.arch !== 'string') fail('helper.targets 里每一项都要有 os 和 arch');
+    if (typeof target.dir !== 'string' || typeof target.label !== 'string' || !target.label) fail('helper.targets 里每一项都要有 dir 和 label');
+    // dir 必须正好是 electron-builder 的 ${os}-${arch}：extraResources 靠它找到当前架构的助手
+    const expectedDir = helperDirName(target.os, target.arch);
+    if (target.dir !== expectedDir) {
+      fail(`helper.targets 里 ${target.os}/${target.arch} 的 dir 应该是 ${expectedDir}（和 electron-builder 的 \${os}-\${arch} 对得上），现在是 ${target.dir}`);
+    }
+    if (helperDirs.has(target.dir)) fail(`helper.targets 里目录 ${target.dir} 重复了`);
+    helperDirs.add(target.dir);
   }
   return config;
 }
@@ -123,12 +132,15 @@ export function hostPlatformKey(config) {
   return Object.keys(config.platforms).find((key) => config.platforms[key].host === process.platform) ?? null;
 }
 
-/** Node 的架构名 → Go 的架构名 */
-const goArch = (arch) => (arch === 'x64' ? 'amd64' : arch);
-
-/** 助手在 code/dist/helper 下的目录名，例如 windows-amd64、darwin-arm64 */
-export function helperDirName(os = process.platform, arch = process.arch) {
-  return `${os}-${goArch(arch)}`;
+/**
+ * 助手在 code/dist/helper 下的目录名，例如 mac-arm64、win-x64。
+ * 用的是 electron-builder 的叫法：它的 extraResources 按 `${os}-${arch}` 找当前架构的助手。
+ * 入参用 Go 的叫法（darwin / windows，amd64 / arm64）；不认识的组合返回 null
+ */
+export function helperDirName(os, arch) {
+  const osName = os === 'darwin' ? 'mac' : os === 'windows' ? 'win' : null;
+  const archName = arch === 'amd64' ? 'x64' : arch === 'arm64' ? 'arm64' : null;
+  return osName && archName ? `${osName}-${archName}` : null;
 }
 
 /** 助手可执行文件名：Windows 上带 .exe */

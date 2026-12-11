@@ -42,6 +42,15 @@ extraResources:
     filter:
       - "engine-${arch}/**/*"
 
+  # 远程助手的本机桥接（文件剪贴板）：也只带打包机当前架构的那一个，放在 Resources/helper/ 下，
+  # 主进程把它的位置通过 OPENVNC_HELPER 交给后端。目录名是 dist/helper/<os>-<arch>（mac-arm64、win-x64 …），
+  # 由 npm run helper:build 生成；这里的 ${os} 是 mac / win，${arch} 是 x64 / arm64，正好对得上。
+  # 同样，from 找不到时 electron-builder 只警告不报错，所以 scripts/dist.mjs 打包后会核对它在不在。
+  - from: dist/helper/${os}-${arch}
+    to: helper
+    filter:
+      - "openvnc-helper*"
+
 publish:
   provider: github
   owner: AceSpilker

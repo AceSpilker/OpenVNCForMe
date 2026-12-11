@@ -91,12 +91,14 @@
     "binary": "openvnc-helper",
     // 默认监听端口。连接里可以单独改（helperPort）
     "defaultPort": 15900,
-    // 要编译出的平台。目录名用 <os>-<arch>，应用包里带本机的那一个
+    // 要编译出的平台。os / arch 是 Go 的叫法；dir 是 electron-builder 的叫法（dist/helper/<dir>/），
+    // 和 electron/builder/electron-builder.yml 里的 ${os}-${arch} 对得上：应用包里只带打包机当前架构的那一个，
+    // 给本机的后端当桥接用。四个平台各有一个 zip 放进 releases/<版本>/helper/
     "targets": [
-      { "os": "windows", "arch": "amd64", "label": "Windows x64" },
-      { "os": "windows", "arch": "arm64", "label": "Windows ARM64" },
-      { "os": "darwin", "arch": "arm64", "label": "macOS Apple Silicon" },
-      { "os": "darwin", "arch": "amd64", "label": "macOS Intel" }
+      { "os": "windows", "arch": "amd64", "dir": "win-x64", "label": "Windows x64" },
+      { "os": "windows", "arch": "arm64", "dir": "win-arm64", "label": "Windows ARM64" },
+      { "os": "darwin", "arch": "arm64", "dir": "mac-arm64", "label": "macOS Apple Silicon" },
+      { "os": "darwin", "arch": "amd64", "dir": "mac-x64", "label": "macOS Intel" }
     ]
   },
 

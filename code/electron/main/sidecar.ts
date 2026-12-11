@@ -16,6 +16,8 @@ import { isDev, projectRoot } from './paths';
  *   或 OPENVNC_ENGINE 指定的打包产物（在打包前验证引擎）
  * - 打包环境：${resourcesPath}/engine-<arch>/openvnc-engine/openvnc-engine[.exe]
  *
+ * 后端需要的环境变量里，OPENVNC_HELPER（远程助手，文件剪贴板的本机桥接）的位置由 helperBin() 决定。
+ *
  * 鉴权令牌 OPENVNC_TOKEN 每次启动随机生成（32 字节 hex）；
  * 就绪判定：ready 文件被写入，或 stdout 出现 {"type":"ready","port":<int>,...}；
  * 就绪后再以 token 调 GET /api/health 确认；30 秒未就绪视为失败。
@@ -104,6 +106,24 @@ function packagedEngineBin(): string {
   const archDir = `engine-${process.arch}`;
   const name = process.platform === 'win32' ? 'openvnc-engine.exe' : 'openvnc-engine';
   return path.join(process.resourcesPath, archDir, 'openvnc-engine', name);
+}
+
+/**
+ * 远程助手（文件剪贴板的本机桥接）。打包后在 ${resourcesPath}/helper/ 下；开发环境用 npm run helper:build
+ * 的产物。没有就返回空字符串，后端会把文件剪贴板显示成「这个安装包里没有助手」。
+ * 打包环境只认应用包里的那一个：不看环境变量，免得被环境里的路径换成别的程序。
+ */
+function helperBin(): string {
+  const name = process.platform === 'win32' ? 'openvnc-helper.exe' : 'openvnc-helper';
+  if (isDev()) {
+    // 开发 / 测试时可以用 OPENVNC_HELPER 指定别的程序（端到端用例用一个假的桥接）
+    const override = (process.env.OPENVNC_HELPER || '').trim();
+    if (override) return fs.existsSync(override) ? override : '';
+    const built = path.join(projectRoot(), 'dist', 'helper', `${process.platform === 'darwin' ? 'mac' : 'win'}-${process.arch}`, name);
+    return fs.existsSync(built) ? built : '';
+  }
+  const packaged = path.join(process.resourcesPath, 'helper', name);
+  return fs.existsSync(packaged) ? packaged : '';
 }
 
 function parseReadyPort(raw: string): number | null {
@@ -296,6 +316,10 @@ function launch(): Promise<BackendConfig> {
     // OPENVNC_PORT 不设置，交由后端绑定随机端口并通过 stdout/ready 文件回报
   };
   delete env.OPENVNC_PORT;
+  // 远程助手的本机桥接：有才告诉后端在哪
+  const helper = helperBin();
+  if (helper) env.OPENVNC_HELPER = helper;
+  else delete env.OPENVNC_HELPER;
 
   log('sidecar', `启动：${bin} ${args.join(' ')}（cwd=${cwd}）`);
 

@@ -278,7 +278,11 @@ async function startApp() {
   // 应用可能在窗口出现之前就报错退出（比如要求开在副屏但只有一块屏幕）：不用干等调试端口超时
   const died = new Promise((_, reject) => {
     appProc.child.once('exit', (code) => {
-      const tail = fs.existsSync(appProc.logFile) ? fs.readFileSync(appProc.logFile, 'utf8').trim().split('\n').slice(-6).join('\n') : '';
+      // 应用退出时临时目录可能已经被清掉了：读不到日志就算了，别让这个处理函数把整个测试进程带崩
+      let tail = '';
+      try {
+        tail = fs.readFileSync(appProc.logFile, 'utf8').trim().split('\n').slice(-6).join('\n');
+      } catch { /* 日志已经不在了 */ }
       reject(new Error(`应用启动时就退出了（退出码 ${code}）${tail ? `：\n${tail}` : ''}`));
     });
   });

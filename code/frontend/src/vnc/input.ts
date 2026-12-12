@@ -127,7 +127,12 @@ export function attachKeyboard(opts: KeyboardOptions): DetachKeyboard {
 
   const onMouseDown = (e: MouseEvent) => {
     pointerMode = true;
-    uiRegion = e.target instanceof Element ? e.target.closest(UI_REGION_SELECTOR) : null;
+    const target = e.target instanceof Element ? e.target : null;
+    // 点过下拉菜单的某一项就是「用完了这个菜单」：键盘从此归远程。组件库「点击菜单项后立即收起」
+    // 有概率不发生，菜单会滞留到指针离开之后——这期间不能把用户的按键吞给应用（点击不受影响，仍归菜单）
+    uiRegion = target?.closest('.el-dropdown-menu__item')
+      ? null
+      : target?.closest(UI_REGION_SELECTOR) ?? null;
   };
   const onKeyDown = (e: KeyboardEvent) => {
     // 输入法正在组词时的按键不是给远程的。远程的中文由远程自己的输入法打：这里只转发原始按键

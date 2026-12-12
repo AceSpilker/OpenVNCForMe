@@ -651,7 +651,13 @@ export async function run(t) {
     // 从下拉菜单里选过一项之后
     await toolMenu(app, '缩放', '1:1 原始像素');
     t.equal((await tabSnapshot(app, '会话-免密')).scale, '100%', '菜单项生效');
-    // 不等收起动画：选完菜单项紧接着就敲，按键也应该进远程（菜单淡出的那三百毫秒里不能吞键）
+    // 鼠标挪回画面中央再敲：光标停在菜单附近不动的话，菜单收起时布局一变，浏览器会再派发一次
+    // mouseenter 把菜单重新弹开（真人会把鼠标挪开，不会停在原地）。然后等两帧：Vue 要到下一帧
+    // 才给弹层挂上「收起中」的过渡类，应用靠这个类判断菜单已经不算开着；合成事件快到能和点击
+    // 落在同一帧里，真人最快也要一两百毫秒，过渡类早就挂上了。等完仍然落在淡出的三百毫秒里，
+    // 淡出期间吞不吞键照旧要验
+    await app.moveTo(center.x, center.y);
+    await app.eval(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
     await app.tapKey('c');
     t.equal(await typed(), '+99,-99', '选过下拉菜单之后按键照常进远程');
     // 选完菜单焦点留在那个下拉的触发器上：在远程里按回车 / 空格照样进远程，不会把刚用过的菜单再弹出来

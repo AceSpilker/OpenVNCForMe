@@ -128,8 +128,37 @@ async function main() {
   // 附件：安装包等二进制 + 两份清单（下载的人好核对）。README 和发布说明本身不用挂：
   // 说明文字已经是 Release 的正文
   const uploads = [...binaries, 'manifest.json', 'SHA256SUMS.txt'];
-  // 标签打在打包时记录的那个提交上，不打在当前 main 上（main 可能已经往前走了）
-  const target = manifest.sourceCommit ? ['--target', String(manifest.sourceCommit)] : [];
+  // 标签打在打包时记录的那个提交上，不打在当前 main 上（main 可能已经往前走了）。
+  // 不能靠 gh release create 的 --target 在那个提交上建标签：提交里有 .github/workflows/ 的文件时，
+  // GitHub 会拒绝没有 workflow 权限的令牌建引用。先把标签用 git（走 SSH）推上去，
+  // 创建 Release 时标签已经存在，就不用带 target 了。流水线只手动触发，推标签不会引起云端构建
+  if (manifest.sourceCommit) {
+    const want = String(manifest.sourceCommit);
+    const remote = spawnSync('git', ['ls-remote', 'origin', `refs/tags/${tag}`], { cwd: REPO_ROOT, encoding: 'utf8' });
+    const remoteSha = (remote.stdout || '').trim().split(/\s+/)[0] || '';
+    if (remoteSha) {
+      const resolved = spawnSync('git', ['rev-parse', `${want}^{commit}`], { cwd: REPO_ROOT, encoding: 'utf8' });
+      const local = resolved.status === 0 ? resolved.stdout.trim() : '';
+      if (!local || !remoteSha.startsWith(local.slice(0, remoteSha.length))) {
+        fail(`远端已有标签 ${tag}，但它指向 ${remoteSha.slice(0, 7)}，不是打包时的提交 ${want.slice(0, 7)}。先在网页上核对再发`);
+      }
+      console.log(`${TAG} 标签 ${tag} 已经在远端，指向 ${remoteSha.slice(0, 7)}`);
+    } else {
+      console.log(`${TAG} 在打包时的提交 ${want.slice(0, 7)} 上建标签 ${tag} 并推送…`);
+      const make = spawnSync('git', ['tag', '-f', tag, want], { cwd: REPO_ROOT, encoding: 'utf8' });
+      if (make.status !== 0) fail(`git tag 失败：${(make.stderr || '').trim().slice(0, 200)}`);
+      let pushed = false;
+      for (let attempt = 0; attempt < 5 && !pushed; attempt += 1) {
+        const push = spawnSync('git', ['push', 'origin', `refs/tags/${tag}`], { cwd: REPO_ROOT, encoding: 'utf8' });
+        if (push.status === 0) {
+          pushed = true;
+        } else {
+          console.log(`${TAG}    推送失败（第 ${attempt + 1} 次）：${(push.stderr || '').trim().slice(0, 160)}`);
+        }
+      }
+      if (!pushed) fail(`标签推不上去。先手动执行 git push origin refs/tags/${tag}，再重新发布`);
+    }
+  }
   const ghArgs = [
     'release',
     'create',
@@ -140,7 +169,6 @@ async function main() {
     notes,
     ...(draft ? ['--draft'] : []),
     ...(prerelease ? ['--prerelease'] : []),
-    ...target,
     // 把清单也一起挂上：下载的人可以核对校验值
     ...uploads.map((rel) => path.join(dir, rel)),
   ];

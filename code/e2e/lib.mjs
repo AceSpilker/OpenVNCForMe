@@ -490,6 +490,17 @@ export class App {
    */
   async clickSettled(selector, opts = {}) {
     const hit = await this.stableHit(selector, opts);
+    // Element Plus 弹层展开动画（约 300ms）的最后几帧里点下去，click 会落在动画中的父层上，
+    // 菜单项收不到这个点击——菜单不收起、焦点卡在菜单项上，紧接着的按键全被它接走。
+    // 真人都是看着菜单完全展开了才点：这里等动画类摘干净再点，等不到也照常点（有的弹层没有过渡）
+    await this.waitFor(
+      () => {
+        const el = document.elementFromPoint(hit.x, hit.y);
+        const popper = el ? el.closest('.el-popper') : null;
+        return !popper || !String(popper.className).includes('-enter-active');
+      },
+      { timeout: 1500, interval: 16, label: '等展开动画结束' },
+    ).catch(() => undefined);
     await this.input('Input.dispatchMouseEvent', { type: 'mouseMoved', x: hit.x, y: hit.y, button: 'none', buttons: 0 });
     await this.waitFor((seq) => !!document.querySelector(`[data-e2e-hit="${seq}"]:hover`), { timeout: 500, interval: 20, label: '悬停状态落实' }, hit.seq).catch(
       () => undefined,

@@ -90,8 +90,15 @@ async function main() {
     fail(`这些文件和 manifest.json 里的 SHA-256 对不上，不能发布（文件被改过，或者清单过期了：npm run release:manifest 重新生成）：\n${mismatched.join('\n')}`);
   }
   const unlisted = all.filter((rel) => !expected.has(rel));
-  if (unlisted.length > 0) {
-    fail(`这些文件不在 manifest.json 里，先运行 npm run release:manifest 重新生成清单：\n${unlisted.join('\n')}`);
+  // 顶层这几个说明 / 清单文件不登记进 manifest.json 是正常的（清单没法登记它自己），
+  // 其它没登记的文件仍然要拒绝：多半是打了新包忘了重新生成清单
+  const metaFiles = new Set(['README.md', 'RELEASE_NOTES.md', 'manifest.json', 'SHA256SUMS.txt']);
+  const unlistedReal = unlisted.filter((rel) => !metaFiles.has(rel));
+  if (unlistedReal.length > 0) {
+    fail(`这些文件不在 manifest.json 里，先运行 npm run release:manifest 重新生成清单：\n${unlistedReal.join('\n')}`);
+  }
+  for (const rel of ['manifest.json', 'SHA256SUMS.txt']) {
+    if (!fs.existsSync(path.join(dir, rel))) fail(`缺少 ${rel}`);
   }
 
   const totalMb = binaries.reduce((sum, rel) => sum + fs.statSync(path.join(dir, rel)).size, 0) / 1024 / 1024;
@@ -118,6 +125,11 @@ async function main() {
   }
 
   const notes = path.join(dir, 'RELEASE_NOTES.md');
+  // 附件：安装包等二进制 + 两份清单（下载的人好核对）。README 和发布说明本身不用挂：
+  // 说明文字已经是 Release 的正文
+  const uploads = [...binaries, 'manifest.json', 'SHA256SUMS.txt'];
+  // 标签打在打包时记录的那个提交上，不打在当前 main 上（main 可能已经往前走了）
+  const target = manifest.sourceCommit ? ['--target', String(manifest.sourceCommit)] : [];
   const ghArgs = [
     'release',
     'create',
@@ -128,8 +140,9 @@ async function main() {
     notes,
     ...(draft ? ['--draft'] : []),
     ...(prerelease ? ['--prerelease'] : []),
+    ...target,
     // 把清单也一起挂上：下载的人可以核对校验值
-    ...all.map((rel) => path.join(dir, rel)),
+    ...uploads.map((rel) => path.join(dir, rel)),
   ];
   const result = spawnSync('gh', ghArgs, { cwd: REPO_ROOT, stdio: 'inherit' });
   if (result.error) fail(`gh 启动失败：${result.error.message}`);

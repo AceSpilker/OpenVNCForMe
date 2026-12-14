@@ -1,7 +1,7 @@
 {
   "name": "OpenVNCForMe",
   "version": "0.2.0",
-  "sourceCommit": "5c0749a61931fecaeb1767377ed2f0b322750745",
+  "sourceCommit": "3f5967e7ef17aba5738899f0b2999f1e2ff23349",
   "platforms": {
     "macos": "macOS",
     "windows": "Windows",
@@ -9,7 +9,8 @@
   },
   "counts": {
     "helper": 4,
-    "macos": 5
+    "macos": 5,
+    "windows": 10
   },
   "files": [
     {
@@ -92,6 +93,96 @@
       "size": 175528,
       "sha256": "bfc7ba985c60cecf171e4e4432441bb09eb1a1dd5a7c79ae93aab5ed5a49785e",
       "builtAt": "2026-12-11T15:58:32.447Z"
+    },
+    {
+      "path": "windows/latest.yml",
+      "platform": "windows",
+      "arch": null,
+      "kind": "update-meta",
+      "size": 681,
+      "sha256": "1e1dafd6d099e04d13c43dea1a7ab6294fd6a90dc288bc180fe44d65a3def483",
+      "builtAt": "2026-12-14T06:22:35.403Z"
+    },
+    {
+      "path": "windows/OpenVNCForMe-0.2.0-arm64.exe",
+      "platform": "windows",
+      "arch": "arm64",
+      "kind": "portable",
+      "size": 138241952,
+      "sha256": "7faab205b188476624238b4cd3d823a2b7385534b55770a775e4200b075aa871",
+      "builtAt": "2026-12-14T06:22:34.670Z"
+    },
+    {
+      "path": "windows/OpenVNCForMe-0.2.0-x64.exe",
+      "platform": "windows",
+      "arch": "x64",
+      "kind": "portable",
+      "size": 147796035,
+      "sha256": "172a232ef019924ee328ec7b1bff756059ae36c23df28df6c8fa5e6d41e6dbcd",
+      "builtAt": "2026-12-14T06:22:34.516Z"
+    },
+    {
+      "path": "windows/OpenVNCForMe-0.2.0.exe",
+      "platform": "windows",
+      "arch": "universal",
+      "kind": "portable",
+      "size": 285659598,
+      "sha256": "c59e0a5a925f83ec133a22b92a79b76c601cd7bdd5334a7956beceb486414052",
+      "builtAt": "2026-12-14T06:22:35.281Z"
+    },
+    {
+      "path": "windows/OpenVNCForMe-Setup-0.2.0-arm64.exe",
+      "platform": "windows",
+      "arch": "arm64",
+      "kind": "installer",
+      "size": 153161688,
+      "sha256": "41debcbe14965428947aee9913f36ec5f260a2de8d0d5e43857ac600c8c82c45",
+      "builtAt": "2026-12-14T06:08:48.995Z"
+    },
+    {
+      "path": "windows/OpenVNCForMe-Setup-0.2.0-arm64.exe.blockmap",
+      "platform": "windows",
+      "arch": "arm64",
+      "kind": "installer",
+      "size": 161035,
+      "sha256": "b61479ce42c520e0e8a5642550caa9f87a6af6934eb1f6ec541942457d574761",
+      "builtAt": "2026-12-14T06:09:01.355Z"
+    },
+    {
+      "path": "windows/OpenVNCForMe-Setup-0.2.0-x64.exe",
+      "platform": "windows",
+      "arch": "x64",
+      "kind": "installer",
+      "size": 164163427,
+      "sha256": "a0bfa7d5d4c4268f6187e69c0c8758dbc67ffde267121eb496e9b9d17d0bfd66",
+      "builtAt": "2026-12-14T06:08:49.208Z"
+    },
+    {
+      "path": "windows/OpenVNCForMe-Setup-0.2.0-x64.exe.blockmap",
+      "platform": "windows",
+      "arch": "x64",
+      "kind": "installer",
+      "size": 173097,
+      "sha256": "deca136e9394e4a1682efa758851eb9c8e77aeb30c26699fc712541af64d663a",
+      "builtAt": "2026-12-14T06:09:01.944Z"
+    },
+    {
+      "path": "windows/OpenVNCForMe-Setup-0.2.0.exe",
+      "platform": "windows",
+      "arch": "universal",
+      "kind": "installer",
+      "size": 316699587,
+      "sha256": "ed190cd2a2b6047d21630a5062414e11ce67b632431d6661cc0e8c195578e958",
+      "builtAt": "2026-12-14T06:08:54.512Z"
+    },
+    {
+      "path": "windows/OpenVNCForMe-Setup-0.2.0.exe.blockmap",
+      "platform": "windows",
+      "arch": null,
+      "kind": "installer",
+      "size": 331315,
+      "sha256": "0362a2a1dbee071debe45bdca9992fed4cebb8b73a3e26f2d507201b9de35cc0",
+      "builtAt": "2026-12-14T06:09:07.975Z"
     }
   ]
 }

@@ -116,14 +116,17 @@ def _pending_ops(loop: asyncio.AbstractEventLoop) -> list[tuple[Any, Any, Any, A
 def _local_address(obj: Any) -> str:
     try:
         return str(obj.getsockname())
-    except OSError:
+    except (OSError, AttributeError):
+        # OSError：没连着对端（UDP、监听中的 socket），或者已经关了；
+        # AttributeError：子进程的管道（PipeHandle）根本没有地址这回事（0.2.0 在 Windows 虚拟机里发现，
+        # 这里一抛 AttributeError，起桥接的管道连接就整个失败，文件剪贴板测试全组超时）
         return "?"
 
 
 def _peer_address(obj: Any) -> str:
     try:
         return str(obj.getpeername())
-    except OSError:  # 没连着对端（UDP、监听中的 socket），或者已经关了
+    except (OSError, AttributeError):  # 同上
         return "?"
 
 

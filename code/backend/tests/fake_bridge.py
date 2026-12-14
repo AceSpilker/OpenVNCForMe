@@ -12,8 +12,9 @@ from __future__ import annotations
 
 import json
 import os
-import selectors
+import queue
 import sys
+import threading
 
 
 def load(path: str) -> dict:
@@ -56,14 +57,26 @@ def main() -> None:
             "supported": True,
         }
     )
-    selector = selectors.DefaultSelector()
-    selector.register(sys.stdin, selectors.EVENT_READ)
+    # Windows 的 select 只支持 socket，stdin 的管道注册不进去（0.2.0 在 Windows 虚拟机里实测发现，
+    # 假桥接进程一启动就崩，后端拿不到 ready，整组文件剪贴板测试超时）。开一个线程按行读 stdin，
+    # 主循环还是 50ms 一拍：处理请求、盯状态文件，两个平台行为一致
+    lines: queue.Queue[bytes] = queue.Queue()
+
+    def pump() -> None:
+        for line in sys.stdin.buffer:
+            lines.put(line)
+        lines.put(b"")  # stdin 关闭：后端走了
+
+    threading.Thread(target=pump, daemon=True).start()
     buffered = b""
     while True:
-        for _, _ in selector.select(timeout=0.05):
-            chunk = os.read(sys.stdin.fileno(), 1 << 20)
-            if not chunk:
-                return  # 后端走了
+        try:
+            chunk = lines.get(timeout=0.05)
+        except queue.Empty:
+            chunk = None
+        if chunk == b"":
+            return  # 后端走了
+        if chunk:
             buffered += chunk
             while b"\n" in buffered:
                 line, buffered = buffered.split(b"\n", 1)

@@ -3,7 +3,7 @@
  * 设置中心：常规 / 外观 / 会话与画质 / 键位映射 / 剪贴板与文件 / 安全 /
  * 快捷键与宏 / 网络与发现 / 备份与更新 / 关于。全部防抖自动保存。
  */
-import { computed, ref, watch } from 'vue';
+import { computed, onMounted, ref, watch } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import type { InputInstance } from 'element-plus';
 import { RefreshLeft } from '@element-plus/icons-vue';
@@ -14,6 +14,7 @@ import {
   setMasterPassword,
   verifyMasterPassword,
 } from '@/api/rest';
+import { f11ReleaseAfterConfirm, f11RestoreAfterConfirm, f11State } from '@/services/f11';
 import { useSettingsStore } from '@/stores/settings';
 import { useUiStore } from '@/stores/ui';
 import KeymapEditor from '@/components/KeymapEditor.vue';
@@ -32,6 +33,27 @@ function set<K extends keyof Settings>(key: K, value: Settings[K]): void {
 }
 
 const tabName = ref('general');
+
+/* ---------- macOS 上的 F11：系统默认把它给了「显示桌面」 ---------- */
+type F11Info = NonNullable<Awaited<ReturnType<typeof f11State>>>;
+const f11 = ref<F11Info | null>(null);
+
+async function loadF11(): Promise<void> {
+  f11.value = await f11State();
+}
+
+async function f11Action(release: boolean): Promise<void> {
+  try {
+    if (release ? await f11ReleaseAfterConfirm() : await f11RestoreAfterConfirm()) {
+      ElMessage.success(release ? '已把 F11 让给全屏' : '已恢复系统的「显示桌面」快捷键');
+    }
+  } catch (err) {
+    ElMessage.error(err instanceof Error ? err.message : String(err));
+  }
+  await loadF11();
+}
+
+onMounted(() => void loadF11());
 
 /* ---------- 外观 ---------- */
 const accents: { value: Settings['accent']; label: string; color: string }[] = [
@@ -339,9 +361,25 @@ function checkUpdate(): void {
         </div>
         <div class="setting-row">
           <div class="grow"><div class="strong">滚轮速度</div>
-            <div class="muted">滚一格时远程滚动的倍数（1–10）。1 是一格对一格；嫌慢就调大，立即生效</div>
+            <div class="muted">滚一格时远程滚动的倍数（1–100）。1 是一格对一格；嫌慢就调大（远程是 Mac 通常要 20 以上），立即生效</div>
           </div>
-          <el-input-number :model-value="get('scrollSpeed', 1)" :min="1" :max="10" @update:model-value="(v: number | undefined) => set('scrollSpeed', v ?? 1)" />
+          <el-input-number :model-value="get('scrollSpeed', 1)" :min="1" :max="100" @update:model-value="(v: number | undefined) => set('scrollSpeed', v ?? 1)" />
+        </div>
+        <div class="setting-row">
+          <div class="grow"><div class="strong">全屏时工具条停留</div>
+            <div class="muted">全屏时鼠标贴到画面顶边才出现工具条；鼠标离开它这么多秒后自动收起（1–30 秒）。工具条上可以固定住不让它收起</div>
+          </div>
+          <el-input-number :model-value="get('toolbarLinger', 2)" :min="1" :max="30" @update:model-value="(v: number | undefined) => set('toolbarLinger', v ?? 2)" />
+        </div>
+        <div v-if="f11" class="setting-row">
+          <div class="grow"><div class="strong">F11 全屏键</div>
+            <div v-if="f11.error" class="muted">没查到系统设置的状态：{{ f11.error }}</div>
+            <div v-else-if="f11.occupied" class="muted">macOS 默认把 F11 给了系统的「显示桌面」，按 F11 本应用收不到。可以把它关掉（会重启程序坞）；⌃⌘F 不受影响</div>
+            <div v-else-if="f11.releasedByApp" class="muted">「显示桌面」的 F11 已经关掉，按 F11 就是本应用全屏</div>
+            <div v-else class="muted">F11 没有被系统占用，按 F11 即全屏</div>
+          </div>
+          <el-button v-if="f11.occupied && !f11.error" size="small" type="warning" plain @click="f11Action(true)">关掉「显示桌面」的 F11</el-button>
+          <el-button v-else-if="f11.releasedByApp && !f11.error" size="small" plain @click="f11Action(false)">恢复</el-button>
         </div>
         <div class="setting-row">
           <div class="grow"><div class="strong">显示底部 HUD</div><div class="muted">加密 / 编码 / 帧率 / 延迟 / 下行</div></div>
@@ -355,7 +393,7 @@ function checkUpdate(): void {
         <div class="setting-row">
           <div class="grow">
             <div class="strong">映射预设</div>
-            <div class="muted">office：macOS Cmd → 远程 Ctrl（仅在 macOS 本机生效）；custom：使用下方自定义表</div>
+            <div class="muted">office：复制 / 粘贴这些快捷键按本机键盘的习惯用——macOS 本机 Cmd → 远程 Ctrl；Windows / Linux 本机控制 Mac 远程时 Ctrl → Cmd；custom：使用下方自定义表</div>
           </div>
           <el-radio-group :model-value="get('keymapPreset', 'office')" @update:model-value="(v) => set('keymapPreset', v as Settings['keymapPreset'])">
             <el-radio-button value="office">办公</el-radio-button>

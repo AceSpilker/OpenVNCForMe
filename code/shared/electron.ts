@@ -60,6 +60,22 @@ export interface UpdateOptions {
   autoDownload: boolean;
 }
 
+/**
+ * macOS 上 F11 全屏键的状态。macOS 默认把 F11 给了系统的「显示桌面」，应用收不到这个键；
+ * 主进程可以（在用户点了之后）把那个系统快捷键关掉，并且能改回去。
+ */
+export interface F11State {
+  /** 这台机器是不是 macOS */
+  supported: boolean;
+  /** F11 现在被系统的「显示桌面」占着 */
+  occupied: boolean;
+  /** 是被本应用关掉的（可以恢复） */
+  releasedByApp: boolean;
+  error?: string;
+  /** 改的是测试用的假域名，不是真的系统设置（端到端测试用） */
+  isolatedDomain: boolean;
+}
+
 export interface OvncBridge {
   /** 后端连接信息；后端未就绪时为 null */
   backend: {
@@ -94,6 +110,12 @@ export interface OvncBridge {
     setFullscreen(on: boolean): Promise<void>;
     isFullscreen(): Promise<boolean>;
     onFullscreen(cb: (on: boolean) => void): () => void;
+    /** macOS：F11 是不是被系统的「显示桌面」占着 */
+    f11State(): Promise<F11State>;
+    /** macOS：把系统的「显示桌面」快捷键关掉（会重启程序坞），让 F11 归全屏 */
+    f11Release(): Promise<F11State>;
+    /** macOS：把系统的「显示桌面」快捷键改回去 */
+    f11Restore(): Promise<F11State>;
     openExternal(url: string): Promise<void>;
     /** 开机自启 */
     getLaunchAtLogin(): Promise<boolean>;

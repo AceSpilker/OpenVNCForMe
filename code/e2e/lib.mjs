@@ -844,7 +844,12 @@ export class Main {
  */
 export async function launchApp({ userDataDir, cdpPort, inspectPort, env = {} }) {
   fs.mkdirSync(userDataDir, { recursive: true });
-  const electronBin = path.join(CODE_ROOT, 'node_modules', '.bin', process.platform === 'win32' ? 'electron.cmd' : 'electron');
+  // Windows 上 .bin 里放的是 electron.cmd，新版 Node 不带 shell 起不了 .cmd：直接用 electron 包里的可执行文件
+  const electronExe = process.platform === 'win32' ? path.join(CODE_ROOT, 'node_modules', 'electron', 'dist', 'electron.exe') : null;
+  const electronBin =
+    electronExe && fs.existsSync(electronExe)
+      ? electronExe
+      : path.join(CODE_ROOT, 'node_modules', '.bin', process.platform === 'win32' ? 'electron.cmd' : 'electron');
   const logFile = path.join(userDataDir, 'electron-output.log');
   const out = fs.createWriteStream(logFile);
   const child = spawn(

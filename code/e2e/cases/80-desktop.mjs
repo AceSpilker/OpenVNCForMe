@@ -1,6 +1,7 @@
 /**
- * 桌面外壳：应用菜单与权限白名单、关闭窗口（收进托盘 / 每次询问 / 直接退出）、托盘菜单（打开窗口 / 主机 / 锁定 / 退出）、
- * 单实例、钥匙串里的密码重启后还能用、删除连接时清掉密码、锁定与空闲自动锁定、开机自启、窗口状态记忆、退出后不残留后端。
+ * 桌面外壳：应用菜单与权限白名单、F11 与系统的「显示桌面」、关闭窗口（收进托盘 / 每次询问 / 直接退出）、
+ * 托盘菜单（打开窗口 / 主机 / 锁定 / 退出）、单实例、钥匙串里的密码重启后还能用、删除连接时清掉密码、锁定与空闲自动锁定、
+ * 开机自启、窗口状态记忆、退出后不残留后端。
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -12,6 +13,7 @@ import {
   api,
   clickTrayItem,
   closeDialog,
+  confirmMessageBox,
   connect,
   openSession,
   recordKeys,
@@ -126,6 +128,40 @@ export async function run(t) {
       t.equal(permissions.clipboardWrite, 'ok', `写剪贴板应放行：${JSON.stringify(permissions)}`);
     }
     return permissions.focused ? '剪贴板放行，通知 / 定位拒绝' : '通知 / 定位拒绝（窗口没有焦点，剪贴板未核对）';
+  });
+
+  await t.test('F11 与系统的「显示桌面」：macOS 上能检测、在设置页一键让出、能恢复；别的平台没有这回事', async () => {
+    const state = () => app.eval(() => window.ovnc.app.f11State());
+    const first = await state();
+    if (process.platform !== 'darwin') {
+      t.equal(`${first.supported}/${first.occupied}`, 'false/false', '不是 macOS：不支持');
+      return '非 macOS 不支持';
+    }
+    // 安全阀：必须确认改的是假的偏好域名。真的系统设置不能在测试里动，程序坞也不能被重启
+    t.equal(first.isolatedDomain, true, `测试必须对着假的偏好域名：${JSON.stringify(first)}`);
+    t.equal(`${first.supported}/${first.occupied}/${first.releasedByApp}`, 'true/true/false', '开始：F11 被系统的「显示桌面」占着');
+    const waitState = (predicate, label) => waitUntil(async () => predicate(await state()), { label });
+    try {
+      await goSettings(app, '会话与画质');
+      await app.waitFor(() => Array.from(document.querySelectorAll('.setting-row')).some((row) => row.textContent.includes('F11 全屏键')), { label: '设置页上有「F11 全屏键」' });
+      await app.click('.setting-row button', { scope: '.setting-row', scopeText: 'F11 全屏键', text: '关掉「显示桌面」的 F11', exact: true });
+      await app.waitFor(() => Array.from(document.querySelectorAll('.el-message-box button')).some((b) => b.textContent.includes('关掉「显示桌面」的 F11')), { label: '弹出确认' });
+      t.expect((await app.eval(() => document.querySelector('.el-message-box__message')?.textContent ?? '')).includes('重启程序坞'), '确认框里说明了会重启程序坞');
+      await confirmMessageBox(app, '关掉「显示桌面」的 F11');
+      await waitMessage(app, '已把 F11 让给全屏');
+      await waitState((s) => s.releasedByApp && !s.occupied, 'F11 已经让出来');
+      await app.waitFor(() => Array.from(document.querySelectorAll('.setting-row')).some((row) => row.textContent.includes('按 F11 就是本应用全屏')), { label: '设置页显示已经让出来' });
+      await app.click('.setting-row button', { scope: '.setting-row', scopeText: 'F11 全屏键', text: '恢复', exact: true });
+      await app.waitFor(() => !!document.querySelector('.el-message-box'), { label: '恢复前先确认' });
+      await confirmMessageBox(app, '改回去');
+      await waitMessage(app, '已恢复系统的「显示桌面」快捷键');
+      await waitState((s) => !s.releasedByApp && s.occupied, '改回原样');
+      await backToConnections(app);
+    } finally {
+      // 没走完的话也要把假的域名清掉，不影响下一次
+      await t.main.eval(`(() => { try { process.mainModule.require('child_process').execFileSync('defaults', ['delete', ${JSON.stringify(process.env.OPENVNC_F11_DOMAIN ?? '')}]); } catch { /* 本来就没有 */ } })()`);
+    }
+    return '检测占用 / 让出 / 恢复';
   });
 
   await t.test('关闭窗口：默认收进托盘，应用和后台会话都还在；托盘菜单「打开主窗口」能找回窗口', async () => {

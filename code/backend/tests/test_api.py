@@ -25,7 +25,7 @@ from app.config import VERSION
 from app.rfb import const as C
 from app.rfb.auth import certificate_fingerprint
 from app.rfb.pixelformat import RGB565
-from app.services.session import decode_clipboard, encode_clipboard
+from app.services.session import decode_clipboard, encode_clipboard, resolve_clip_encode, resolve_remote_os
 
 TOKEN = "test-token"
 
@@ -219,7 +219,7 @@ async def test_settings_roundtrip(client: httpx.AsyncClient):
     assert saved.status_code == 200 and saved.json()["accent"] == "emerald" and saved.json()["fpsCap"] == 24
     assert saved.json()["scrollSpeed"] == 3
     assert saved.json()["defaultQuality"] == "auto", "部分更新不应清掉其他设置"
-    for bad in ({"nope": 1}, {"accent": "neon"}, {"fpsCap": 0}, {"autoUpdate": "yes"}, {"scrollSpeed": 0}, {"scrollSpeed": 11}, {"scrollSpeed": "3"}):
+    for bad in ({"nope": 1}, {"accent": "neon"}, {"fpsCap": 0}, {"autoUpdate": "yes"}, {"scrollSpeed": 0}, {"scrollSpeed": 101}, {"scrollSpeed": "3"}):
         response = await client.put("/api/settings", json=bad)
         assert response.status_code == 422, bad
 
@@ -898,7 +898,7 @@ async def test_clipboard_mode_gates_each_direction(server: LiveServer, client: h
     "setting,text,expected",
     [
         ("auto", "plain ascii", b"plain ascii"),
-        ("auto", "本地内容", "本地内容".encode("gbk")),  # 默认：中文按 GBK 发（中文 Windows 的 ANSI 代码页）
+        ("gbk", "中文 Windows", "中文 Windows".encode("gbk")),  # 远程是 Windows：中文按 GBK 发（系统代码页）
         ("gbk", "本地内容", "本地内容".encode("gbk")),
         ("utf8", "本地内容", "本地内容".encode()),
     ],
@@ -906,6 +906,62 @@ async def test_clipboard_mode_gates_each_direction(server: LiveServer, client: h
 def test_clipboard_outgoing_encoding(setting, text, expected):
     """发给远程的剪贴板：协议只能传单字节，中文按设置转成 GBK 或 UTF-8，ASCII 原样。"""
     assert encode_clipboard(text, setting) == expected
+
+
+@pytest.mark.parametrize(
+    "remote_os,setting,expected",
+    [
+        ("win", "auto", "gbk"),  # Windows 的服务端按系统代码页解释
+        ("pi", "auto", "gbk"),
+        ("other", "auto", "gbk"),
+        ("mac", "auto", "utf8"),  # Mac 的屏幕共享按 UTF-8 解释：按 GBK 发过去，中文会被整段丢掉
+        ("lin", "auto", "utf8"),
+        ("mac", "gbk", "gbk"),  # 用户明确选了的，照选的来
+        ("win", "utf8", "utf8"),
+    ],
+)
+def test_clipboard_auto_encoding_follows_remote_os(remote_os, setting, expected):
+    """剪贴板编码「自动」时按远程系统定：Mac / Linux 用 UTF-8，其余用 GBK。"""
+    assert resolve_clip_encode(setting, remote_os) == expected
+
+
+@pytest.mark.parametrize(
+    "connection_os,security_type,expected",
+    [
+        ("mac", C.SEC_VNC_AUTH, "mac"),
+        ("win", C.SEC_DH, "win"),  # 连接库里记了系统就以它为准
+        ("other", C.SEC_DH, "mac"),  # 只记了「其他」、又 是用 ARD 连上的：Apple 的屏幕共享
+        (None, C.SEC_DH, "mac"),
+        ("other", C.SEC_VNC_AUTH, "other"),
+        (None, C.SEC_NONE, "other"),
+    ],
+)
+def test_remote_os_comes_from_connection_or_ard_auth(connection_os, security_type, expected):
+    assert resolve_remote_os(connection_os, security_type) == expected
+
+
+@pytest.mark.parametrize("remote_os,expected", [("mac", "本地内容".encode()), ("win", "本地内容".encode("gbk"))])
+async def test_clipboard_outgoing_encoding_follows_connection_os(server: LiveServer, client: httpx.AsyncClient, remote_os, expected):
+    """连起来看一遍：连接库里记着远程是 Mac，编码「自动」时中文按 UTF-8 发给服务端；记着 Windows 按 GBK。"""
+    assert (await client.put("/api/settings", json={"clipEncode": "auto"})).status_code == 200
+    async with FakeVnc() as vnc:
+        vnc.queue([(C.ENCODING_RAW, (0, 0, 320, 200), H.bgrx(solid((10, 20, 30), 320, 200)))])
+        host = await create(client, host="127.0.0.1", port=vnc.port, os=remote_os)
+        info = (await client.post("/api/sessions", json={"connectionId": host["id"]})).json()
+        assert info["remoteOs"] == remote_os, "开会话时告诉界面远程是什么系统（快捷键换算要用）"
+        url = server.ws(f"/ws/session/{info['sessionId']}?token={TOKEN}")
+        try:
+            async with ws_connect(url, max_size=None) as ws:
+                await recv_json(ws)
+                await recv_frame(ws, 5)
+                await ws.send(struct.pack("<BI", 0x05, len("本地内容".encode())) + "本地内容".encode())
+                async with asyncio.timeout(3):
+                    while not [record for record in vnc.records if record[0] == "cut_text"]:
+                        await asyncio.sleep(0.05)
+            cut = [record for record in vnc.records if record[0] == "cut_text"]
+            assert cut[0][1] == expected
+        finally:
+            await client.delete(f"/api/sessions/{info['sessionId']}")
 
 
 @pytest.mark.parametrize(

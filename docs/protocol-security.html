@@ -86,9 +86,9 @@
     </thead>
     <tbody>
       <tr><td><strong>macOS → Windows / Linux</strong></td><td>提供「办公模式（Cmd ↔ Ctrl）」与「原生模式（Cmd ↔ Win/Super）」一键切换</td><td>拦截本地 <code>Cmd+W / Cmd+Q / Cmd+Tab</code> 仅在全屏捕获时透传，避免误关客户端。</td></tr>
-      <tr><td><strong>Windows → macOS</strong></td><td><code>Ctrl ↔ Cmd</code> 可选互换，<code>Alt ↔ Option</code></td><td>原生兼容 macOS 屏幕共享（ARD 认证与 Apple 键码）。</td></tr>
-      <tr><td><strong>键盘直通（默认）</strong></td><td>按键原样发到远程，中文由<strong>远程自己的输入法</strong>输入</td><td>监听挂在文档上：点过工具条、选过菜单之后按键照样进远程；焦点在输入框、按钮、弹层、侧边面板上时不外发；输入法组词过程中的事件（<code>isComposing</code>）一律不发；已经发给远程的键即使中途焦点变了也会补发松开，远程不会卡键。</td></tr>
-      <tr><td><strong>发送中文文本（备用）</strong></td><td>原来的「中文输入」小框，只在远程没有中文输入法时用</td><td>在本地小框里打好一段文字，发送时以 Unicode KeySym 逐字敲进远程。</td></tr>
+      <tr><td><strong>Windows / Linux → macOS</strong></td><td><code>Ctrl → Cmd</code>（办公预设按「连接库里记的远程系统」自动做；只记了「其他」的看认证方式，ARD 连上的当作 Mac），<code>Alt → Option</code> 原样</td><td>原生兼容 macOS 屏幕共享（ARD 认证与 Apple 键码）。</td></tr>
+      <tr><td><strong>键盘直通（默认）</strong></td><td>按键原样发到远程，中文由<strong>远程自己的输入法</strong>输入</td><td>监听挂在文档上：点过工具条、选过菜单之后按键照样进远程；焦点在输入框、按钮、弹层、侧边面板上时不外发；输入法组词过程中的事件（<code>isComposing</code>）一律不发；已经发给远程的键即使中途焦点变了也会补发松开，远程不会卡键。长按时系统的每次重复都给远程补发一次「松开再按下」（Windows / macOS 的服务端不会自己重复）。</td></tr>
+      <tr><td><strong>F11 全屏键</strong></td><td>主进程在页面收到之前截下不带修饰键的 F11，切换窗口全屏</td><td>页面收不到它，所以不会发给远程；拦下之后应用菜单里的加速键也不再触发，只切换一次。带修饰键的 F11（比如 Shift + F11）照旧发给远程。macOS 上 F11 被系统的「显示桌面」占着时应用收不到，主进程可以（用户点了之后）把那个系统快捷键关掉并改回去（<code>electron/main/f11.ts</code>）。</td></tr>
     </tbody>
   </table>
 

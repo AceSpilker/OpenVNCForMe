@@ -17,6 +17,7 @@ export const DEFAULT_SETTINGS: Settings = {
   defaultScale: 'auto',
   fpsCap: 30,
   scrollSpeed: 1,
+  toolbarLinger: 2,
   adaptive: true,
   reconnect: true,
   retryTimes: 3,

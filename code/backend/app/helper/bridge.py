@@ -20,6 +20,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import subprocess
 import sys
 from collections import deque
 from typing import Any, Callable
@@ -75,6 +76,9 @@ class LocalBridge:
                     stdout=asyncio.subprocess.PIPE,
                     stderr=asyncio.subprocess.PIPE,
                     limit=16 << 20,  # 一次粘贴可能有很多文件，一行得放得下
+                    # Windows 上打包后的后端没有控制台，启动一个控制台程序（助手是）系统会给它单开一个
+                    # 黑色的命令行窗口弹在桌面上。不让它开：标准输入输出都走管道，用不着窗口
+                    **({"creationflags": subprocess.CREATE_NO_WINDOW} if sys.platform == "win32" else {}),
                 )
             except (OSError, ValueError) as exc:
                 log.warning("本机的助手启动失败：%s", exc)

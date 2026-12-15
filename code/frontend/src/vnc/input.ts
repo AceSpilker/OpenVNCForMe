@@ -93,6 +93,8 @@ function keysymFor(e: KeyboardEvent, keymap: () => KeymapConfig): number | null 
 export function attachKeyboard(opts: KeyboardOptions): DetachKeyboard {
   /** 已经发给远程、还没松开的 keysym */
   const pressed = new Set<number>();
+  /** 按着不放的普通按键：键盘位置码 → 发给远程的 keysym。长按重复时按它补发（见下面的 e.repeat） */
+  const heldKeys = new Map<string, number>();
   /** 最近一次点击落在的那一块应用界面上；为空表示点的是远程画面、工具条、标签栏这些「键盘归远程」的地方 */
   let uiRegion: Element | null = null;
   /** 最近一次操作是鼠标（true）还是键盘。会话是用鼠标点开的，所以一开始算鼠标 */
@@ -122,6 +124,7 @@ export function attachKeyboard(opts: KeyboardOptions): DetachKeyboard {
   function releaseAll(): void {
     const held = [...pressed];
     pressed.clear();
+    heldKeys.clear();
     for (const keysym of held) opts.onKeyDown(false, keysym);
   }
 
@@ -163,18 +166,33 @@ export function attachKeyboard(opts: KeyboardOptions): DetachKeyboard {
       return;
     }
     if (e.repeat) {
-      claim(); // 远程由服务端处理自动重复；本地不重发
+      // 长按重复。自动重复是本机键盘产生的，VNC 协议里只有「按下 / 松开」，远程不会自己重复
+      // （只有部分 X11 服务端例外）。所以每来一次重复就给远程补一次「松开再按下」：
+      // 先松再按对两类服务端都成立——自己也会重复的服务端多收一次松开，不会多出字符。
+      // 第一次按下时没发给远程的键（当时按键归应用），重复也不发
+      claim();
+      const held = heldKeys.get(e.code);
+      if (held === undefined) return;
+      // 重复期间松掉了 Shift 之类的话，字符会变（A → a）：按下时换成新的，松开时按它松
+      const again = eventToKeysym(e) ?? held;
+      opts.onKeyDown(false, held);
+      pressed.delete(held);
+      pressed.add(again);
+      heldKeys.set(e.code, again);
+      opts.onKeyDown(true, again);
       return;
     }
     const keysym = eventToKeysym(e);
     if (keysym === null) return; // 认不出的按键：不发给远程，也不拦，保留页面默认行为
     claim();
     pressed.add(keysym);
+    heldKeys.set(e.code, keysym);
     opts.onKeyDown(true, keysym);
   };
   const onKeyUp = (e: KeyboardEvent) => {
     if (e.isComposing || e.keyCode === 229) return;
     const keysym = keysymFor(e, opts.keymap);
+    if (modifierFromEvent(e) === null) heldKeys.delete(e.code);
     if (keysym === null || !pressed.has(keysym)) return; // 这个键按下时没有发给远程（当时按键归应用），松开也不发
     e.preventDefault();
     pressed.delete(keysym);
@@ -223,8 +241,18 @@ export interface PointerOptions {
 const WHEEL_CLICK_PX = 100;
 /** 两次滚动事件隔了这么久，就算新的一次滚动：这一次至少发一格 */
 const WHEEL_GAP_MS = 40;
-/** 单次事件最多发多少格：异常大的滚动量不至于一次发出成百上千个事件 */
-const WHEEL_MAX_CLICKS = 20;
+/** 单次事件最多发多少格：异常大的滚动量（比如按页滚动的老式驱动）不至于一次发出成百上千个事件 */
+const WHEEL_MAX_CLICKS = 200;
+/**
+ * 一批最多发多少格、两批之间隔多久。倍数很大时一次滚动有几十上百格：一口气全发给远程，
+ * 有的服务端会把挤在同一时刻的滚动事件合并掉（Mac 的屏幕共享尤其明显），看上去倍数不起作用。
+ * 分成小批、隔一小会儿发一批，远程收到的就是一连串正常的滚轮事件。一批 8 格、间隔 16 毫秒，
+ * 每秒能发 500 格，仍然远快于真实滚轮。
+ */
+const WHEEL_CLICKS_PER_TICK = 8;
+const WHEEL_TICK_MS = 16;
+/** 排着队还没发的格数上限。一直不停地滚时队列不能无限长，超出的丢掉 */
+const WHEEL_QUEUE_MAX = 400;
 
 /** WheelEvent 的 deltaY 换算成像素：像素模式原样；按行是每行 100/3 像素；按页按一屏 800 像素估 */
 function wheelPixels(e: WheelEvent): number {
@@ -234,9 +262,16 @@ function wheelPixels(e: WheelEvent): number {
 }
 
 export function attachPointer(el: HTMLElement, opts: PointerOptions): () => void {
+  /** 鼠标在远程画面上的最新位置和按着的键：排队的滚动按它发（一边滚一边挪鼠标时滚在挪到的地方） */
+  let lastMask = NO_BUTTONS;
+  let lastX = 0;
+  let lastY = 0;
   const send = (mask: number, e: MouseEvent) => {
     if (opts.isReadOnly()) return;
     const { x, y } = opts.toRemote(e.clientX, e.clientY);
+    lastMask = mask;
+    lastX = x;
+    lastY = y;
     opts.onPointer(mask, x, y);
   };
 
@@ -260,18 +295,51 @@ export function attachPointer(el: HTMLElement, opts: PointerOptions): () => void
    *     鼠标滚轮一格还是一格，不会比以前慢；上一次没满一格的余量也不会带过来（否则触控板滑完剩下的
    *     几十像素，会让之后鼠标滚的一格变成两格）；
    *   - 触控板的滚动是细碎的小事件，按距离累计，不再是一个事件一格地跳。
+   *   - 算出来的格数排队、分批发（见 WHEEL_CLICKS_PER_TICK）；发的时候用鼠标最新的位置，
+   *     一边滚一边挪鼠标，滚动落在挪到的地方。
    */
   let wheelAcc = 0;
   let wheelSign = 0;
   let wheelLastAt = Number.NEGATIVE_INFINITY;
+  let wheelQueue = 0;
+  let wheelTimer: number | null = null;
+
+  const emitWheel = (scroll: number, count: number): void => {
+    if (opts.isReadOnly()) {
+      wheelQueue = 0;
+      return;
+    }
+    for (let i = 0; i < count; i += 1) {
+      opts.onPointer(lastMask | scroll, lastX, lastY);
+      opts.onPointer(lastMask, lastX, lastY);
+    }
+  };
+
+  /** 发一批排队的滚动；还有剩的就约下一批 */
+  const flushWheel = (): void => {
+    wheelTimer = null;
+    if (wheelQueue <= 0 || opts.isReadOnly()) {
+      wheelQueue = 0;
+      return;
+    }
+    const count = Math.min(wheelQueue, WHEEL_CLICKS_PER_TICK);
+    wheelQueue -= count;
+    emitWheel(wheelSign < 0 ? 8 : 16, count); // 向上 8 / 向下 16
+    if (wheelQueue > 0) wheelTimer = window.setTimeout(flushWheel, WHEEL_TICK_MS);
+  };
+
   const onWheel = (e: WheelEvent) => {
     e.preventDefault();
     if (opts.isReadOnly()) return;
     const { x, y } = opts.toRemote(e.clientX, e.clientY);
+    lastMask = buttonsToMask(e.buttons);
+    lastX = x;
+    lastY = y;
     const sign = e.deltaY < 0 ? -1 : 1;
     if (sign !== wheelSign) {
       wheelAcc = 0;
       wheelSign = sign;
+      wheelQueue = 0; // 换方向了：还没发出去的旧方向滚动作废
     }
     const fresh = e.timeStamp - wheelLastAt > WHEEL_GAP_MS;
     wheelLastAt = e.timeStamp;
@@ -287,11 +355,14 @@ export function attachPointer(el: HTMLElement, opts: PointerOptions): () => void
     }
     clicks = Math.min(clicks, WHEEL_MAX_CLICKS);
 
-    const scroll = sign < 0 ? 8 : 16; // 向上 8 / 向下 16
-    const base = buttonsToMask(e.buttons);
-    for (let i = 0; i < clicks; i += 1) {
-      opts.onPointer(base | scroll, x, y);
-      opts.onPointer(base, x, y);
+    if (clicks === 0) return;
+    // 先尽量当场发，发不完的排队
+    const now = Math.min(clicks, WHEEL_CLICKS_PER_TICK);
+    emitWheel(sign < 0 ? 8 : 16, now);
+    const rest = clicks - now;
+    if (rest > 0) {
+      wheelQueue = Math.min(wheelQueue + rest, WHEEL_QUEUE_MAX);
+      if (wheelTimer === null) wheelTimer = window.setTimeout(flushWheel, WHEEL_TICK_MS);
     }
   };
   const onContextMenu = (e: Event) => e.preventDefault();
@@ -309,6 +380,7 @@ export function attachPointer(el: HTMLElement, opts: PointerOptions): () => void
     el.removeEventListener('mouseleave', onMouseLeave);
     el.removeEventListener('wheel', onWheel as EventListener);
     el.removeEventListener('contextmenu', onContextMenu);
+    if (wheelTimer !== null) window.clearTimeout(wheelTimer);
   };
 }
 

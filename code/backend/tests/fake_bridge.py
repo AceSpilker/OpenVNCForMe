@@ -15,6 +15,7 @@ import os
 import queue
 import sys
 import threading
+import time
 
 
 def load(path: str) -> dict:
@@ -28,7 +29,16 @@ def load(path: str) -> dict:
 def save(path: str, state: dict) -> None:
     with open(path + ".tmp", "w", encoding="utf-8") as handle:
         json.dump(state, handle, ensure_ascii=False)
-    os.replace(path + ".tmp", path)
+    # Windows 上目标文件正被别的进程读着的时候，os.replace 会报「拒绝访问」（POSIX 上不会有这回事）。
+    # 假桥接进程每 50 毫秒读一次这个文件，撞上了就稍等再换
+    for attempt in range(50):
+        try:
+            os.replace(path + ".tmp", path)
+            return
+        except PermissionError:
+            if attempt == 49:
+                raise
+            time.sleep(0.02)
 
 
 def describe(path: str) -> dict:
@@ -44,6 +54,11 @@ def emit(message: dict) -> None:
 
 
 def main() -> None:
+    # 行协议一律 UTF-8，和真的助手（Go 程序）一致。Windows 上管道的默认编码是系统代码页：
+    # 文件名里有中文时它会按 GBK 写出去，后端按 UTF-8 解不开，整条消息被当成看不懂的行丢掉——
+    # 表现是「复制了文件，被控机什么都收不到」（0.2.0 在 Windows 虚拟机里实测发现）
+    sys.stdout.reconfigure(encoding="utf-8")
+    sys.stderr.reconfigure(encoding="utf-8")
     path = os.environ["OPENVNC_FAKE_BRIDGE_STATE"]
     state = load(path)
     seen = state["seq"]

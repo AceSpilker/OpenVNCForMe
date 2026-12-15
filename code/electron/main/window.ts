@@ -295,6 +295,21 @@ export async function ensureMainWindow(): Promise<BrowserWindow> {
   win.on('enter-full-screen', () => emitFullscreen(true));
   win.on('leave-full-screen', () => emitFullscreen(false));
 
+  /**
+   * F11 由主进程接管：切换窗口全屏，不交给页面。
+   * 会话页上页面会把按键原样发给远程，F11 也被当成普通按键发了过去——被控的 Mac 收到后显示桌面，
+   * 本应用自己的全屏反而不触发（应用菜单里的 F11 加速键也被页面的 preventDefault 拦掉了）。
+   * 在页面收到之前截下来：只认不带修饰键的 F11 按下；带修饰键的（要发给远程的组合键）和长按重复照旧交给页面。
+   * macOS 上 F11 还可能被系统的「显示桌面」在更早一层吃掉，那种情况见 f11.ts。
+   */
+  win.webContents.on('before-input-event', (event, input) => {
+    if (input.type !== 'keyDown' || input.isAutoRepeat) return;
+    if (input.code !== 'F11' && input.key !== 'F11') return;
+    if (input.control || input.meta || input.alt || input.shift) return;
+    event.preventDefault();
+    win.setFullScreen(!win.isFullScreen());
+  });
+
   // 新窗口安全策略：仅 http(s) 交系统浏览器，其余拒绝
   win.webContents.setWindowOpenHandler((details) => {
     const url = details.url || '';

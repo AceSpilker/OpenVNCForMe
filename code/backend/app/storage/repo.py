@@ -101,8 +101,10 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "retryTimes": 3,
     "retryInterval": 2,
     "wallFps": 8,
-    # 滚轮速度倍数（1–10）：远程一格滚动的倍数，只在前端生效
+    # 滚轮速度倍数（1–100）：远程一格滚动的倍数，只在前端生效
     "scrollSpeed": 1,
+    # 全屏时工具条出现后停留几秒（1–30）：鼠标离开它、或者一直停在别处不动，到点就收起
+    "toolbarLinger": 2,
     "keymapPreset": "office",
     "keymap": [],
     "cursorMode": "local",
@@ -145,7 +147,8 @@ SETTINGS_RANGES = {
     "retryTimes": (0, 10),
     "retryInterval": (1, 60),
     "wallFps": (1, 30),
-    "scrollSpeed": (1, 10),
+    "scrollSpeed": (1, 100),
+    "toolbarLinger": (1, 30),
     "autoLock": (0, 240),
     "auditDays": (0, 3650),
     "probeInterval": (5, 600),

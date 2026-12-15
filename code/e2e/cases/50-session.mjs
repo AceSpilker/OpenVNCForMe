@@ -1,7 +1,7 @@
 /**
- * 远程会话：连接与密码、画面与 HUD、画质 / 缩放 / 只读、组合键 / 宏 / 快捷键录制、发送中文文本（备用）、
- * 截图（保存 / 复制到剪贴板）、屏幕标注、录屏、分辨率（预设 / 自定义 / 跟随窗口）、沉浸全屏、滚轮速度、
- * 键盘直通、生产环境确认、连接失败对话框、Cmd/Ctrl + K。
+ * 远程会话：连接与密码、画面与 HUD、画质 / 缩放 / 只读、组合键 / 宏 / 快捷键录制、
+ * 截图（保存 / 复制到剪贴板）、屏幕标注、录屏、分辨率（预设 / 自定义 / 跟随窗口）、沉浸全屏（工具条顶边唤出）、
+ * 滚轮速度、键盘直通（含长按重复）、F11 全屏键、生产环境确认、连接失败对话框、Cmd/Ctrl + K。
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -328,16 +328,12 @@ export async function run(t) {
     t.equal(JSON.stringify([first.downs, second.downs]), JSON.stringify([[KEYSYM.R, KEYSYM.SUPER], [KEYSYM.L, KEYSYM.SUPER]]), '宏按顺序发送 win+r、win+l');
     t.equal(events.length, 8, '宏一共 8 个按键事件');
 
-    // 发送中文文本（备用）：逐字符发送。平时不打这里，按键原样进远程、中文由远程的输入法输入
-    await app.click('.session-view .fb-item', { text: '发送中文文本', exact: true });
-    await app.type('.el-popper textarea', '你好');
-    await app.click('.el-popper button', { text: '逐字符发送', exact: true });
-    await waitMessage(app, '已逐字符发送到远程');
-    const chars = await app.eval(() => window.__keys.splice(0));
-    t.equal(chars.length, 4, '两个汉字 = 按下、松开各两次');
-    t.equal(chars[0].slice(1), chars[1].slice(1), '第一个字按下和松开是同一个 keysym');
-    t.equal(chars[2].slice(1), chars[3].slice(1), '第二个字按下和松开是同一个 keysym');
-    return `组合键、快捷键、宏、中文输入都按预期发出`;
+    t.equal(
+      await app.eval(() => Array.from(document.querySelectorAll('.session-view .fb-item')).some((el) => el.textContent.includes('发送中文文本'))),
+      false,
+      '工具条上没有「发送中文文本」了（平时直接打字，中文由远程的输入法输入）',
+    );
+    return `组合键、快捷键、宏都按预期发出`;
   });
 
   await t.test('截图：保存 PNG（主机名_时间戳）、复制到剪贴板、取消保存', async () => {
@@ -455,7 +451,7 @@ export async function run(t) {
     if ((await t.main.windowState()).fullscreen) await t.main.eval(`${E}.BrowserWindow.getAllWindows()[0].setFullScreen(false)`);
   };
 
-  await t.test('全屏：整屏只有远程桌面，工具条自动隐藏、动鼠标出现、可固定', async () => {
+  await t.test('全屏：整屏只有远程桌面；工具条只在鼠标贴到顶边时出现、离开后到点收起、停留时间可设置、可固定', async () => {
     await prepare(t);
     await openSession(t, '会话-带密码');
     try {
@@ -494,6 +490,12 @@ export async function run(t) {
       t.equal(layout.frameRadius, '0px', '画面没有圆角');
       t.expect(layout.fills, `远程画面应当贴满画面区域至少一边：画面 ${layout.frame}，区域 ${layout.stage}`);
       t.equal(layout.toolbarOverlays, 'absolute', '工具条悬浮在画面上，不占画面的高度');
+      // macOS 上 F11 被系统的「显示桌面」占着（端到端里对着假的偏好域名，默认就是占着）：工具条上有让出来的入口；别的平台没有
+      t.equal(
+        await app.eval(() => Array.from(document.querySelectorAll('.session-view .fb-item')).some((el) => el.textContent.includes('F11 被系统占用'))),
+        process.platform === 'darwin',
+        process.platform === 'darwin' ? 'macOS：工具条上有「F11 被系统占用」的入口' : '别的平台没有这一项',
+      );
       t.equal(
         await app.eval(() => getComputedStyle(document.querySelector('.float-toolbar-wrap')).pointerEvents),
         'none',
@@ -504,18 +506,67 @@ export async function run(t) {
         'auto',
         '工具条本身可以点',
       );
-      await app.waitFor(() => !document.querySelector('.float-toolbar-wrap').classList.contains('is-hidden'), { label: '工具条先显示' });
-      await app.waitFor(() => document.querySelector('.float-toolbar-wrap').classList.contains('is-hidden'), { timeout: 6000, label: '鼠标静止后工具条收起' });
-      await app.clickAt(640, 400);
-      await app.waitFor(() => !document.querySelector('.float-toolbar-wrap').classList.contains('is-hidden'), { label: '动一下鼠标工具条出现' });
-      await app.click('.session-view .fb-item', { text: '固定工具条', exact: true });
+      const isHidden = () => app.eval(() => document.querySelector('.float-toolbar-wrap').classList.contains('is-hidden'));
+      const shown = (label) => app.waitFor(() => !document.querySelector('.float-toolbar-wrap').classList.contains('is-hidden'), { label });
+      const gone = (label, timeout = 6000) =>
+        app.waitFor(() => document.querySelector('.float-toolbar-wrap').classList.contains('is-hidden'), { timeout, label });
+      const setLinger = async (seconds) => {
+        await updateSettings(t, { toolbarLinger: seconds });
+        await app.waitFor(
+          (value) => document.querySelector('#app').__vue_app__.config.globalProperties.$pinia._s.get('settings').settings.toolbarLinger === value,
+          { label: `工具条停留时间设成 ${seconds} 秒` },
+          seconds,
+        );
+      };
+      const center = await canvasCenter(app);
+      await shown('进全屏时工具条先出来');
+      // 鼠标离开工具条：从离开那一刻起，过了停留时间（默认 2 秒）就收起
+      await app.moveTo(center.x, center.y);
+      await gone('鼠标离开后工具条收起');
+      // 在画面里怎么动鼠标都不出现（以前一动就出来）
+      await app.moveTo(center.x - 120, center.y + 80);
+      await app.moveTo(center.x + 120, center.y - 80);
+      await sleep(700);
+      t.equal(await isHidden(), true, '鼠标在画面里动，工具条不出现');
+      // 贴到画面顶边：出现
+      await app.moveTo(center.x, 1);
+      await shown('鼠标贴到画面顶边，工具条出现');
+      await app.moveTo(center.x, center.y);
+      await gone('离开顶边和工具条后收起');
+      // 停留时间可以设置：1 秒
+      await setLinger(1);
+      await app.moveTo(center.x, 1);
+      await shown('顶边唤出');
+      const item = await app.eval(() => {
+        const r = document.querySelector('.session-view .fb-item').getBoundingClientRect();
+        return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+      });
+      await app.moveTo(item.x, item.y);
+      await sleep(2500);
+      t.equal(await isHidden(), false, '鼠标停在工具条上：过了停留时间也不收');
+      await app.moveTo(center.x, center.y);
+      await gone('停留 1 秒：离开后很快收起', 3000);
+      // 调成 5 秒：离开 3 秒还在，5 秒后才收
+      await setLinger(5);
+      await app.moveTo(center.x, 1);
+      await shown('顶边唤出');
+      await app.moveTo(center.x, center.y);
       await sleep(3000);
-      t.expect(!(await app.eval(() => document.querySelector('.float-toolbar-wrap').classList.contains('is-hidden'))), '固定后不应自动隐藏');
+      t.equal(await isHidden(), false, '停留 5 秒：离开 3 秒还在');
+      await gone('停留 5 秒：到点收起', 8000);
+      await setLinger(2);
+      // 固定住以后一直不收
+      await app.moveTo(center.x, 1);
+      await shown('顶边唤出');
+      await app.click('.session-view .fb-item', { text: '固定工具条', exact: true });
+      await app.moveTo(center.x, center.y);
+      await sleep(3000);
+      t.expect(!(await isHidden()), '固定后不应自动隐藏');
       await app.click('.session-view .fb-item', { text: '退出全屏', exact: true });
       t.equal((await t.main.windowState()).fullscreen, false, '退出全屏');
       await app.waitFor(() => !!document.querySelector('.tabbar') && !!document.querySelector('.titlebar'), { label: '退出后标题栏、标签栏回来' });
       t.equal(await app.eval(() => getComputedStyle(document.querySelector('.float-toolbar-wrap')).position), 'static', '退出后工具条回到文档流里，不再悬浮');
-      return `窗口 ${layout.viewport.join('×')}，画面 ${layout.frame[2]}×${layout.frame[3]}；隐藏 / 唤出 / 固定`;
+      return `窗口 ${layout.viewport.join('×')}，画面 ${layout.frame[2]}×${layout.frame[3]}；顶边唤出 / 到点收起 / 固定`;
     } finally {
       await leaveFullscreen(t);
     }
@@ -628,8 +679,13 @@ export async function run(t) {
     await app.waitFor(() => document.querySelector('#app').__vue_app__.config.globalProperties.$pinia._s.get('settings').settings.scrollSpeed === 3, { label: '滚轮速度设成 3' });
     t.equal((await scroll(100)).down, 3, '速度 3 倍：滚一格发 3 格');
     t.equal((await scroll(-100)).up, 3, '向上同样是 3 格');
+    // 倍数可以调到很大（远程是 Mac 时一格滚得很短，10 倍不够用）：40 倍滚一格发 40 格，
+    // 一口气发不完的排成小批隔一会儿发，免得挤在同一时刻被服务端合并掉
+    await updateSettings(t, { scrollSpeed: 40 });
+    await app.waitFor(() => document.querySelector('#app').__vue_app__.config.globalProperties.$pinia._s.get('settings').settings.scrollSpeed === 40, { label: '滚轮速度设成 40' });
+    t.equal((await scroll(100)).down, 40, '速度 40 倍：滚一格发 40 格');
     await updateSettings(t, { scrollSpeed: 1 });
-    return '一格对一格、按幅度多发、触控板按距离累计、倍速生效';
+    return '一格对一格、按幅度多发、触控板按距离累计、倍速生效（可以到 100）';
   });
 
   await t.test('键盘直通：点过工具条、选过菜单之后按键照常进远程；输入框和侧边面板里的按键不外发', async () => {
@@ -714,6 +770,75 @@ export async function run(t) {
     await app.tapKey('i');
     t.equal(await typed(), '+105,-105', '点一下远程画面之后按键回到远程');
     return '工具条 / 菜单之后照常进远程，输入框与面板不外发，松开不丢';
+  });
+
+  await t.test('长按重复：按住不放时远程持续输入（以前只触发一次）', async () => {
+    await prepare(t);
+    await openSession(t, '会话-免密');
+    await recordKeys(app);
+    const typed = async () => app.eval(() => window.__keys.splice(0).join(','));
+    const h = { key: 'h', code: 'KeyH', windowsVirtualKeyCode: 72, nativeVirtualKeyCode: 72, modifiers: 0 };
+    // 按下 → 系统连着发的三次重复 → 松开
+    await app.input('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...h });
+    await app.input('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...h, autoRepeat: true });
+    await app.input('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...h, autoRepeat: true });
+    await app.input('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...h, autoRepeat: true });
+    await app.input('Input.dispatchKeyEvent', { type: 'keyUp', ...h });
+    t.equal(await typed(), '+104,-104,+104,-104,+104,-104,+104,-104', '第一次按下发一次，之后每次重复补发「松开再按下」，最后松开');
+    // 修饰键长按：重复事件不发给远程（不然远程的 Ctrl 会被反复松开再按）
+    const ctrl = { key: 'Control', code: 'ControlLeft', windowsVirtualKeyCode: 17, nativeVirtualKeyCode: 17, modifiers: 2, location: 1 };
+    await app.input('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...ctrl });
+    await app.input('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...ctrl, autoRepeat: true });
+    await app.input('Input.dispatchKeyEvent', { type: 'keyUp', ...ctrl });
+    t.equal(await typed(), `+${KEYSYM.CTRL},-${KEYSYM.CTRL}`, '修饰键的重复事件不重发');
+    // 按住的过程中松开 Shift：字符从大写变成小写，之后的重复按新的字符发
+    const j = (shift) => ({ key: shift ? 'J' : 'j', code: 'KeyJ', windowsVirtualKeyCode: 74, nativeVirtualKeyCode: 74, modifiers: shift ? 8 : 0 });
+    const shift = { key: 'Shift', code: 'ShiftLeft', windowsVirtualKeyCode: 16, nativeVirtualKeyCode: 16, modifiers: 8, location: 1 };
+    await app.input('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...shift });
+    await app.input('Input.dispatchKeyEvent', { type: 'keyDown', ...j(true), text: 'J', unmodifiedText: 'j' });
+    await app.input('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...j(true), autoRepeat: true });
+    await app.input('Input.dispatchKeyEvent', { type: 'keyUp', ...shift, modifiers: 0 });
+    await app.input('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...j(false), autoRepeat: true });
+    await app.input('Input.dispatchKeyEvent', { type: 'keyUp', ...j(false) });
+    t.equal(await typed(), `+${KEYSYM.SHIFT},+74,-74,+74,-74,-74,+106,-106,-${KEYSYM.SHIFT}`, '松开 Shift 后重复的变成小写 j');
+    return '按住不放持续输入，修饰键不重复';
+  });
+
+  await t.test('F11：由应用接管，切换全屏，不发给远程；带修饰键的 F11 照旧发给远程', async () => {
+    await prepare(t);
+    await openSession(t, '会话-免密');
+    await recordKeys(app);
+    const typed = async () => app.eval(() => window.__keys.splice(0).join(','));
+    const fullscreen = async () => (await t.main.windowState()).fullscreen;
+    /** 走主进程的 sendInputEvent：和真实键盘同一条路（先过主进程的 before-input-event，再到页面） */
+    const send = (events) => t.main.eval(`${E}.BrowserWindow.getAllWindows()[0].webContents.sendInputEvent(${JSON.stringify(events)})`);
+    const waitFullscreen = async (want) => {
+      for (let i = 0; i < 80 && (await fullscreen()) !== want; i += 1) await sleep(100);
+      if ((await fullscreen()) !== want) throw new Error(`窗口没有${want ? '进入' : '退出'}全屏`);
+      await app.waitFor((value) => document.querySelector('.shell')?.classList.contains('immersive') === value, { label: want ? '界面进入沉浸全屏' : '界面退出全屏' }, want);
+    };
+    const center = await canvasCenter(app);
+    try {
+      await send([{ type: 'keyDown', keyCode: 'F11' }, { type: 'keyUp', keyCode: 'F11' }]);
+      await waitFullscreen(true);
+      t.equal(await fullscreen(), true, '按 F11 进入全屏');
+      t.equal(await typed(), '', 'F11 没有发给远程');
+      await app.moveTo(center.x, center.y);
+      await app.waitFor(() => document.querySelector('.float-toolbar-wrap').classList.contains('is-hidden'), { timeout: 6000, label: '鼠标不在工具条上，到点收起' });
+      await app.moveTo(center.x, 1);
+      await app.waitFor(() => !document.querySelector('.float-toolbar-wrap').classList.contains('is-hidden'), { label: '贴到顶边，工具条出现' });
+      await app.click('.session-view .fb-item', { text: '退出全屏', exact: true });
+      await waitFullscreen(false);
+      t.equal(await fullscreen(), false, '用工具条上的按钮退出全屏');
+      // Shift + F11 是要发给远程的组合键，不归应用
+      await send([{ type: 'keyDown', keyCode: 'Shift' }, { type: 'keyDown', keyCode: 'F11', modifiers: ['shift'] }, { type: 'keyUp', keyCode: 'F11', modifiers: ['shift'] }, { type: 'keyUp', keyCode: 'Shift' }]);
+      await sleep(500);
+      t.equal(await fullscreen(), false, 'Shift + F11 不切换全屏');
+      t.equal(await typed(), `+${KEYSYM.SHIFT},+65474,-65474,-${KEYSYM.SHIFT}`, 'Shift + F11 原样发给了远程');
+    } finally {
+      if (await fullscreen()) await t.main.eval(`${E}.BrowserWindow.getAllWindows()[0].setFullScreen(false)`);
+    }
+    return 'F11 切换全屏、不外发';
   });
 
   await t.test('多标签：切换、画质各自独立', async () => {

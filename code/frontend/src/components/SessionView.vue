@@ -1,14 +1,17 @@
 <script setup lang="ts">
 /**
  * 远程会话视图：画布挂载与输入捕获、悬浮工具栏（画质 / 缩放 / 只读 / 组合键 /
- * 宏 / 发送中文文本（备用）/ 文件剪贴板 / 截图 / 录屏 / 画笔标注 / 性能面板 / 全屏 / 文件传输 / 断开）、
+ * 宏 / 文件剪贴板 / 截图 / 录屏 / 画笔标注 / 性能面板 / 全屏 / 文件传输 / 断开）、
  * 生产环境提示条、自动重连横幅、底部 HUD。
  *
  * 全屏：窗口全屏且停在这个会话上时是「沉浸全屏」，标题栏、标签栏由 App.vue 收起，
  * 这里把工具条和 HUD 改成悬浮在画面上，画面铺满整屏（样式见 base.css 的 .shell.immersive）。
+ * 工具条不跟着鼠标走：鼠标贴到画面顶边才出现，离开一会儿自动收起（时长见设置里的「全屏时工具条停留」），
+ * 也可以固定住。
  *
- * 键盘：按键原样发到远程（中文由远程自己的输入法输入）。监听挂在整个文档上，
+ * 键盘：按键原样发到远程（中文由远程自己的输入法输入），长按会重复。监听挂在整个文档上，
  * 点过工具条之后按键照样进远程；侧边面板、对话框开着的时候键盘归应用。
+ * 全屏快捷键 F11 由主进程接管（webContents 的 before-input-event），不会发给远程。
  */
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
@@ -35,9 +38,9 @@ import {
   VideoPause,
 } from '@element-plus/icons-vue';
 import type { QualityLevel } from '@shared/protocol';
+import { f11ReleaseAfterConfirm, f11State } from '@/services/f11';
 import { copyImage, copyText, saveBinaryFile } from '@/services/saveFile';
 import { attachKeyboard, attachPointer, sendCombo, type DetachKeyboard } from '@/vnc/input';
-import { charToKeysym } from '@/vnc/keysym';
 import type { KeymapConfig } from '@/vnc/keymap';
 import { formatRate, latencyMs, useSessionsStore, type SessionTab } from '@/stores/sessions';
 import { useSettingsStore } from '@/stores/settings';
@@ -105,7 +108,7 @@ const RESOLUTION_PRESETS: [number, number][] = [
 let detachKeyboard: DetachKeyboard | null = null;
 let detachPointer: (() => void) | null = null;
 let resizeObserver: ResizeObserver | null = null;
-let onActivity: (() => void) | null = null;
+let onActivity: ((e: MouseEvent) => void) | null = null;
 let followTimer: number | null = null;
 
 function isCurrent(): boolean {
@@ -178,8 +181,10 @@ onMounted(() => {
   });
   canvasEl.addEventListener('paste', onPaste);
   canvasEl.focus();
-  document.addEventListener('mousemove', (onActivity = () => armToolbarIdle()));
-  armToolbarIdle();
+  // 全屏时工具条的显示跟着鼠标走（贴到顶边才出现，离开一会儿收起）
+  document.addEventListener('mousemove', (onActivity = onPointerMove));
+  document.addEventListener('mouseleave', onPointerLeave);
+  void refreshF11();
   applyScale();
 });
 
@@ -209,7 +214,8 @@ onUnmounted(() => {
   resizeObserver?.disconnect();
   rt.value?.canvas.el.removeEventListener('paste', onPaste);
   if (onActivity) document.removeEventListener('mousemove', onActivity);
-  if (toolbarIdleTimer !== null) window.clearTimeout(toolbarIdleTimer);
+  document.removeEventListener('mouseleave', onPointerLeave);
+  cancelToolbarHide();
   if (followTimer !== null) window.clearTimeout(followTimer);
   if (recorder.value !== null) stopRecording(true);
 });
@@ -292,24 +298,105 @@ function scheduleFollowResize(): void {
 }
 
 /* ---------- 全屏时工具条自动隐藏 ---------- */
-const TOOLBAR_IDLE_MS = 2500;
+/**
+ * 鼠标贴到画面最上面这么高的一条里，才把工具条叫出来。取窄一点：远程桌面顶部常常是被控窗口的标签栏、菜单栏，
+ * 不能鼠标一碰就弹出来挡住。
+ */
+const TOOLBAR_EDGE_PX = 4;
 const toolbarPinned = ref(false);
 const toolbarHidden = ref(false);
 let toolbarIdleTimer: number | null = null;
+let pointerX = -1;
+let pointerY = -1;
+/** 上一次看的时候，鼠标是不是停在工具条上（或者贴在顶边） */
+let toolbarEngaged = false;
 
-/** 全屏下鼠标静止一小会儿就把工具条收起；动一下鼠标立刻出现。固定住以后不收。 */
-function armToolbarIdle(): void {
+function toolbarLingerMs(): number {
+  return Math.max(1, settingsStore.settings?.toolbarLinger ?? 2) * 1000;
+}
+
+/** 工具条弹出的菜单、气泡有没有还开着的。开着的菜单不能跟着收走的工具条被甩在半空 */
+function toolbarPopperOpen(): boolean {
+  return Array.from(document.querySelectorAll('.el-popper')).some(
+    (popper) => popper.getClientRects().length > 0 && !popper.matches('[class*="-leave-active"]'),
+  );
+}
+
+/** 鼠标是不是「在工具条上」：贴在顶边，或者停在工具条、它弹出的菜单上 */
+function pointerOnToolbar(): boolean {
+  if (pointerY >= 0 && pointerY <= TOOLBAR_EDGE_PX) return true;
+  if (pointerX < 0) return false;
+  const el = document.elementFromPoint(pointerX, pointerY);
+  return el instanceof Element && el.closest('.float-toolbar-wrap, .el-popper') !== null;
+}
+
+function cancelToolbarHide(): void {
   if (toolbarIdleTimer !== null) window.clearTimeout(toolbarIdleTimer);
   toolbarIdleTimer = null;
-  toolbarHidden.value = false;
+}
+
+/**
+ * 全屏时工具条不跟着鼠标走：
+ *   - 鼠标贴到画面顶边才把它叫出来，在别处怎么动都不出现；
+ *   - 叫出来之后，鼠标停在工具条、它弹出的菜单上就一直留着；离开之后过「设置 → 全屏时工具条停留」
+ *     那么多秒收起。从离开那一刻开始算，期间鼠标在别处动不动都照样计时；
+ *   - 菜单还开着的时候先不收，等它关了再计时；
+ *   - 固定住以后一直不收。
+ */
+function scheduleToolbarHide(): void {
+  cancelToolbarHide();
   if (!ui.windowFullscreen || toolbarPinned.value) return;
   toolbarIdleTimer = window.setTimeout(() => {
     toolbarIdleTimer = null;
+    if (toolbarPinned.value || !ui.windowFullscreen) return;
+    if (pointerOnToolbar()) return; // 鼠标又回到工具条上了：留着，等它再离开时重新计时
+    if (toolbarPopperOpen()) {
+      scheduleToolbarHide(); // 菜单还开着：过一会儿再看
+      return;
+    }
     toolbarHidden.value = true;
-  }, TOOLBAR_IDLE_MS);
+  }, toolbarLingerMs());
 }
 
-watch([() => ui.windowFullscreen, toolbarPinned], armToolbarIdle);
+function trackPointer(e: MouseEvent | null): void {
+  if (e !== null) {
+    pointerX = e.clientX;
+    pointerY = e.clientY;
+  }
+  if (!ui.windowFullscreen) return;
+  if (pointerY >= 0 && pointerY <= TOOLBAR_EDGE_PX) toolbarHidden.value = false; // 贴到顶边：叫出来
+  const engaged = pointerOnToolbar();
+  if (engaged === toolbarEngaged) return;
+  toolbarEngaged = engaged;
+  if (engaged) cancelToolbarHide();
+  else scheduleToolbarHide();
+}
+
+const onPointerMove = (e: MouseEvent) => trackPointer(e);
+const onPointerLeave = () => {
+  pointerX = -1;
+  pointerY = -1;
+  trackPointer(null);
+};
+
+// 进全屏时工具条先出来一小会儿（让人看得到「固定」「退出全屏」在哪），鼠标不在它上面的话到点就收
+watch(
+  () => ui.windowFullscreen,
+  (on) => {
+    toolbarEngaged = false;
+    toolbarHidden.value = false;
+    if (on) scheduleToolbarHide();
+    else cancelToolbarHide();
+  },
+);
+watch(toolbarPinned, (pinned) => {
+  if (pinned) {
+    cancelToolbarHide();
+    toolbarHidden.value = false;
+  } else {
+    scheduleToolbarHide();
+  }
+});
 
 /** 沉浸全屏时从工具条的「会话」菜单切换会话 */
 function switchSession(sessionId: string): void {
@@ -332,39 +419,6 @@ function sendMacro(keys: string[]): void {
   for (const combo of keys) {
     sendCombo((down, keysym) => ws.sendKey(down, keysym), combo);
   }
-}
-
-/* ---------- 中文输入辅助框 ---------- */
-const imeVisible = ref(false);
-const imeText = ref('');
-const imeSending = ref(false);
-
-async function sendImeText(): Promise<void> {
-  const ws = rt.value?.ws;
-  if (!ws || !imeText.value) return;
-  imeSending.value = true;
-  try {
-    for (const ch of imeText.value) {
-      const ks = charToKeysym(ch);
-      if (ks === null) continue;
-      ws.sendKey(true, ks);
-      ws.sendKey(false, ks);
-    }
-    ElMessage.success('已逐字符发送到远程');
-    imeText.value = '';
-    imeVisible.value = false;
-  } finally {
-    imeSending.value = false;
-  }
-}
-
-function sendImeViaClipboard(): void {
-  const clip = rt.value?.clipboard;
-  if (!clip || !imeText.value) return;
-  clip.send(imeText.value);
-  ElMessage.success('已写入远程剪贴板，可在远程端粘贴');
-  imeText.value = '';
-  imeVisible.value = false;
 }
 
 /* ---------- 截图 ---------- */
@@ -620,6 +674,22 @@ function clearAnnot(): void {
   redrawAnnot();
 }
 
+/* ---------- macOS 上的 F11：被系统的「显示桌面」占着时，工具条上给个入口把它让出来 ---------- */
+const f11Occupied = ref(false);
+
+async function refreshF11(): Promise<void> {
+  f11Occupied.value = (await f11State())?.occupied ?? false;
+}
+
+async function releaseF11(): Promise<void> {
+  try {
+    if (await f11ReleaseAfterConfirm()) ElMessage.success('已把 F11 让给全屏');
+  } catch (err) {
+    ElMessage.error(err instanceof Error ? err.message : String(err));
+  }
+  await refreshF11();
+}
+
 /* ---------- 全屏 / 断开 ---------- */
 
 /**
@@ -769,19 +839,6 @@ function copyHud(): void {
           </template>
         </el-dropdown>
 
-        <el-popover v-model:visible="imeVisible" width="360" trigger="click">
-          <template #reference>
-            <span class="fb-item" style="cursor: pointer" title="备用：远程电脑没有中文输入法时用。平时直接打字即可，中文由远程的输入法输入">
-              <el-icon><EditPen /></el-icon> 发送中文文本
-            </span>
-          </template>
-          <el-input v-model="imeText" type="textarea" :rows="3" placeholder="在这里用本机输入法打好字，再发到远程（远程没有中文输入法时用）" />
-          <div class="row mt8" style="justify-content: flex-end">
-            <el-button size="small" @click="sendImeViaClipboard">剪贴板粘贴</el-button>
-            <el-button size="small" type="primary" :loading="imeSending" :disabled="!imeText" @click="sendImeText">逐字符发送</el-button>
-          </div>
-        </el-popover>
-
         <!-- 文件剪贴板：和被控机上的助手配对之后，文件像文字一样跨系统复制粘贴。没保存的临时连接没有这个功能 -->
         <ClipSharePill v-if="tab.connectionId !== null" :session-id="props.sessionId" />
 
@@ -832,16 +889,25 @@ function copyHud(): void {
           class="fb-item"
           :class="ui.windowFullscreen ? 'sky' : ''"
           style="cursor: pointer"
-          :title="settingsStore.isMac ? '全屏时整屏只有远程桌面。快捷键 ⌃⌘F（F11 被系统的「显示桌面」占用时无效）' : '全屏时整屏只有远程桌面。快捷键 F11'"
+          :title="settingsStore.isMac ? '全屏时整屏只有远程桌面。快捷键 ⌃⌘F；F11 要等系统的「显示桌面」放开它才生效' : '全屏时整屏只有远程桌面。快捷键 F11'"
           @click="toggleFullscreen"
         ><el-icon><FullScreen /></el-icon> {{ ui.windowFullscreen ? '退出全屏' : '全屏' }}</span>
+
+        <!-- 只在 macOS 上、而且 F11 被系统的「显示桌面」占着时出现 -->
+        <span
+          v-if="f11Occupied"
+          class="fb-item"
+          style="cursor: pointer; color: #b45309"
+          title="macOS 默认把 F11 给了系统的「显示桌面」，本应用收不到这个键。点这里把它让出来；⌃⌘F 不受影响"
+          @click="releaseF11"
+        >F11 被系统占用 · 让给全屏</span>
 
         <span
           v-if="ui.windowFullscreen"
           class="fb-item"
           :class="toolbarPinned ? 'sky' : ''"
           style="cursor: pointer"
-          :title="toolbarPinned ? '取消固定：鼠标静止后工具条自动隐藏' : '固定工具条，不让它自动隐藏'"
+          :title="toolbarPinned ? '取消固定：鼠标离开工具条后自动隐藏' : '固定工具条，不让它自动隐藏'"
           @click="toolbarPinned = !toolbarPinned"
         >{{ toolbarPinned ? '已固定' : '固定工具条' }}</span>
 

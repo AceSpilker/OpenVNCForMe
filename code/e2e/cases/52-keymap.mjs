@@ -1,13 +1,13 @@
 /**
- * 键位映射：macOS 上默认把 Cmd 发成远程的 Ctrl（办公预设）；单台主机可以改成原样发送或自定义映射；
- * 设置页里能套用办公预设、增删映射行；全局预设改了，新会话跟着变。
+ * 键位映射：macOS 上默认把 Cmd 发成远程的 Ctrl（办公预设）；Windows / Linux 本机控制 Mac 远程时把 Ctrl 发成 Cmd；
+ * 单台主机可以改成原样发送或自定义映射；设置页里能套用办公预设、增删映射行；全局预设改了，新会话跟着变。
  */
 import { addConnection, openSession, recordKeys, tabSnapshot, updateSettings, waitMessage } from '../helpers.mjs';
 
 export const title = '键位映射';
 
-/** X11 keysym：Ctrl=65507、Meta_L=65511（macOS 的 Command 在 RFB 里的写法）、Alt=65513、Super_L=65515 */
-const KEYSYM = { CTRL: 65507, META: 65511, ALT: 65513 };
+/** X11 keysym：Ctrl=65507、Meta_L=65511、Alt=65513、Super_L=65515（Cmd / Win 键按下时发的就是它） */
+const KEYSYM = { CTRL: 65507, META: 65511, ALT: 65513, SUPER: 65515 };
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 let prepared = null;
@@ -55,6 +55,32 @@ export async function run(t) {
     t.equal(JSON.stringify(await pressMetaIn(t, '键位-自定义')), JSON.stringify([`+${KEYSYM.ALT}`, `-${KEYSYM.ALT}`]), '自定义映射的主机不受全局预设影响');
     await updateSettings(t, { keymapPreset: 'office', keymap: [] });
     return '全局 / 单机互不干扰';
+  });
+
+  await t.test('Windows / Linux 本机控制 Mac 远程：办公预设把 Ctrl 发成 Cmd；远程是别的系统时 Ctrl 原样', async () => {
+    await prepare(t);
+    await addConnection(t, { name: '键位-Mac远程', port: t.env.vncPort, env: 'test', os: 'mac' });
+    await addConnection(t, { name: '键位-Win远程', port: t.env.vncPort, env: 'test', os: 'win' });
+    await addConnection(t, { name: '键位-Mac远程-原样', port: t.env.vncPort, env: 'test', os: 'mac', keymapMode: 'native', keymap: [] });
+    // 键位配置按 navigator.platform 判断本机是不是 Mac：测试机是 Mac，这里把本机当成 Windows
+    await app.eval(() => Object.defineProperty(navigator, 'platform', { get: () => 'Win32', configurable: true }));
+    const press = async (name, key) => {
+      await openSession(t, name);
+      await recordKeys(app);
+      await app.tapModifier(key);
+      await sleep(150);
+      return app.eval(() => window.__keys.splice(0));
+    };
+    try {
+      t.equal((await tabSnapshot(app, '键位-Mac远程')).remoteOs, 'mac', '后端告诉界面：这台远程是 Mac');
+      t.equal(JSON.stringify(await press('键位-Mac远程', 'Control')), JSON.stringify([`+${KEYSYM.SUPER}`, `-${KEYSYM.SUPER}`]), 'Mac 远程：Ctrl 发成 Cmd（Super_L）');
+      t.equal(JSON.stringify(await press('键位-Mac远程', 'Alt')), JSON.stringify([`+${KEYSYM.ALT}`, `-${KEYSYM.ALT}`]), 'Alt 不动');
+      t.equal(JSON.stringify(await press('键位-Win远程', 'Control')), JSON.stringify([`+${KEYSYM.CTRL}`, `-${KEYSYM.CTRL}`]), 'Windows 远程：Ctrl 原样');
+      t.equal(JSON.stringify(await press('键位-Mac远程-原样', 'Control')), JSON.stringify([`+${KEYSYM.CTRL}`, `-${KEYSYM.CTRL}`]), '那台主机选了「原样发送」：不换');
+    } finally {
+      await app.eval(() => delete navigator.platform);
+    }
+    return 'Mac 远程 Ctrl → Cmd，其余不变';
   });
 
   await t.test('设置 → 键位映射：套用办公预设、添加 / 删除映射行', async () => {

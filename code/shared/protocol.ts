@@ -150,8 +150,10 @@ export interface Settings {
   defaultQuality: QualityLevel;
   defaultScale: 'auto' | '100%' | 'fill';
   fpsCap: number;
-  /** 滚轮速度倍数（1–10）：远程每格滚动的倍数；1 是一格对一格 */
+  /** 滚轮速度倍数（1–100）：远程每格滚动的倍数；1 是一格对一格 */
   scrollSpeed: number;
+  /** 全屏时工具条出现后停留几秒（1–30）；0 不是合法值，最小 1 */
+  toolbarLinger: number;
   adaptive: boolean;
   reconnect: boolean;
   retryTimes: number;
@@ -271,6 +273,8 @@ export interface SessionOpenResponse {
   width: number;
   height: number;
   desktopName: string;
+  /** 远程系统（连接库里记的；临时直连按认证方式判断）。决定剪贴板文字的编码和快捷键的换算 */
+  remoteOs: OsType;
 }
 
 export interface SessionInfo {

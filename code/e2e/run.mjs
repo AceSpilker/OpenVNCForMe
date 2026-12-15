@@ -270,6 +270,16 @@ async function startApp() {
   // 文件剪贴板两头都用假的，不碰这台机器真实的系统剪贴板：本机这一半换成 fake_bridge.py，从空剪贴板开始
   env.OPENVNC_HELPER = FAKE_BRIDGE.binary;
   env.OPENVNC_FAKE_BRIDGE_STATE = FAKE_BRIDGE.state;
+  // macOS 上 F11 的「显示桌面」检测 / 让出 / 恢复对着一个假的偏好域名做，不碰真的系统设置，也不重启程序坞（见 electron/main/f11.ts）
+  env.OPENVNC_F11_DOMAIN = 'com.example.openvncforme.e2e';
+  if (process.platform === 'darwin') {
+    // 上一次没跑完的话这个假的偏好域名可能还留着东西：先清掉，每次都从「F11 被系统占着」的默认状态开始
+    try {
+      execFileSync('defaults', ['delete', env.OPENVNC_F11_DOMAIN], { stdio: 'ignore' });
+    } catch {
+      /* 本来就没有 */
+    }
+  }
   fs.writeFileSync(FAKE_BRIDGE.state, JSON.stringify({ files: [], seq: 0, self: [] }));
   if (useEngine && fs.existsSync(ENGINE)) env.OPENVNC_ENGINE = ENGINE;
   console.log(`[e2e] 后端：${useEngine ? (env.OPENVNC_ENGINE ? '打包引擎' : '没有打包引擎，回退到 Python') : '开发虚拟环境里的 Python'}；窗口：${display === 'secondary' ? '副屏' : display}`);

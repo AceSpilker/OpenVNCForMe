@@ -15,6 +15,7 @@ import type {
   ConnectionInput,
   EnvType,
   KeymapRow,
+  OsType,
   QualityLevel,
   ServerMessage,
   SessionOpenRequest,
@@ -129,6 +130,8 @@ export interface SessionTab {
   /** 这台主机的键位映射：global 跟随全局设置；custom 用 keymap；native 原样发送 */
   keymapMode: Connection['keymapMode'];
   keymap: KeymapRow[];
+  /** 远程系统（后端按连接库里记的、或者认证方式判断）。远程是 Mac 时办公预设把 Ctrl 换成 Cmd */
+  remoteOs: OsType;
   /** 本次连接第一帧到达的时刻；0 表示还没出画面 */
   firstFrameAt: number;
   /** 跟随窗口大小自动调整远程分辨率（开着时后端调整成功不再逐次弹提示） */
@@ -763,6 +766,7 @@ export const useSessionsStore = defineStore('sessions', () => {
       width: resp.width,
       height: resp.height,
       desktopName: resp.desktopName,
+      remoteOs: resp.remoteOs ?? 'other',
       quality,
       scale: settingsStore.settings?.defaultScale ?? 'auto',
       readOnly: env === 'prod',
@@ -1019,10 +1023,11 @@ export const useSessionsStore = defineStore('sessions', () => {
   /** 会话自己的映射优先（连接里单独设置过），否则用「设置 → 键位映射」里的全局配置 */
   function keymapConfig(tab?: SessionTab | null): KeymapConfig {
     const localMac = navigator.platform.toLowerCase().includes('mac');
-    if (tab && tab.keymapMode === 'native') return createKeymapConfig('native', [], localMac);
-    if (tab && tab.keymapMode === 'custom' && tab.keymap.length > 0) return createKeymapConfig('custom', tab.keymap, localMac);
+    const remoteMac = tab?.remoteOs === 'mac';
+    if (tab && tab.keymapMode === 'native') return createKeymapConfig('native', [], localMac, remoteMac);
+    if (tab && tab.keymapMode === 'custom' && tab.keymap.length > 0) return createKeymapConfig('custom', tab.keymap, localMac, remoteMac);
     const s = settingsStore.settings;
-    return createKeymapConfig(s?.keymapPreset ?? 'office', s?.keymap ?? [], localMac);
+    return createKeymapConfig(s?.keymapPreset ?? 'office', s?.keymap ?? [], localMac, remoteMac);
   }
 
   function stopAll(): void {

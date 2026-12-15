@@ -1,6 +1,7 @@
 import { BrowserWindow, Menu, app, nativeImage, screen, session } from 'electron';
 import * as path from 'node:path';
 import type { BackendConfig } from '../../shared/electron';
+import { initF11 } from './f11';
 import { registerIpc } from './ipc';
 import { errText, initLogger, log, readLogTail } from './logger';
 import { appIconPath, isDev } from './paths';
@@ -111,8 +112,9 @@ function buildAppMenu(): void {
     // 切换窗口全屏。默认快捷键：Windows / Linux 是 F11，macOS 是 ⌃⌘F。
     // 全屏时界面上只留远程桌面：窗口状态由 window.ts 通过 app:fullscreen-changed 通知渲染进程
     { role: 'togglefullscreen', label: isMac ? '进入 / 退出全屏' : '全屏' },
-    // macOS 再给一条 F11：默认被系统的「显示桌面」占用，要在「系统设置 → 键盘 → 键盘快捷键 → 调度中心」里
-    // 关掉那个快捷键之后才生效；标准的 ⌃⌘F 随时可用。带 id，端到端测试按它找到这一项
+    // macOS 再给一条 F11：默认被系统的「显示桌面」占用（系统层就吃掉了，应用收不到）。工具条 / 设置页上的
+    // 「F11 被系统占用」可以让出来（f11.ts），或者自己在「系统设置 → 键盘 → 键盘快捷键 → 调度中心」里关掉；
+    // 标准的 ⌃⌘F 随时可用。带 id，端到端测试按它找到这一项
     ...(isMac
       ? ([
           { type: 'separator' },
@@ -207,6 +209,7 @@ async function bootstrap(): Promise<void> {
 
   buildAppMenu();
   setupPermissionHandlers();
+  initF11(app.getPath('userData'));
   registerIpc();
   initUpdater();
 

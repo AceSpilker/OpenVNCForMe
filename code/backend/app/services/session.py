@@ -30,6 +30,7 @@ from typing import Any
 
 from app.errors import ApiError, error_from_rfb
 from app.rfb.auth import AuthOptions
+from app.rfb.const import SEC_DH
 from app.rfb.client import QUALITY_LEVELS, Bell, Clipboard, DesktopName, FormatChanged, ResizeResult, RfbClient, Update
 from app.rfb.errors import ConnectionClosed, ProtocolError
 from app.rfb.transport import SshChannelTransport, Transport, open_tcp
@@ -101,8 +102,10 @@ class Session:
     quality: str
     fps_cap: int
     clip_mode: str
-    clip_encode: str
+    clip_encode: str  # 本机 → 远程用哪种单字节编码发（auto 已按远程系统定成 utf8 / gbk）
+    clip_decode: str  # 远程 → 本机按什么解码（保持 auto：先按 UTF-8 试，再 GBK，再 Latin-1）
     adaptive: bool
+    remote_os: str = "other"  # 远程系统：win / mac / lin / pi / other。决定剪贴板编码和快捷键换算
     started_at: float = field(default_factory=time.time)
     # 文件剪贴板要到同一台主机的助手那里去连：直连用 host，经 SSH 隧道的复用同一条隧道
     host: str = ""
@@ -207,6 +210,8 @@ class SessionManager:
                 transport = await open_tcp(host, port, CONNECT_TIMEOUT)
             client = RfbClient(transport, auth=auth, encoding=connection.get("encoding") or "auto", quality=quality)
             await client.connect()
+            # 远程是什么系统，决定了剪贴板里的中文按什么编码发、快捷键怎么换算（见 resolve_clip_encode）
+            remote_os = resolve_remote_os(connection.get("os"), client.security_type)
         except ValueError as exc:  # 跳板机地址格式等
             raise ApiError(422, "validation", str(exc)) from exc
         except BaseException as exc:
@@ -234,7 +239,9 @@ class SessionManager:
             quality=quality,
             fps_cap=fps_cap,
             clip_mode=settings.get("clipMode") or "both",
-            clip_encode=settings.get("clipEncode") or "auto",
+            clip_encode=resolve_clip_encode(settings.get("clipEncode") or "auto", remote_os),
+            clip_decode=settings.get("clipEncode") or "auto",
+            remote_os=remote_os,
             adaptive=bool(settings.get("adaptive")),
         )
         session.host, session.tunnel = host, tunnel
@@ -265,6 +272,7 @@ class SessionManager:
             "width": client.width,
             "height": client.height,
             "desktopName": client.desktop_name,
+            "remoteOs": remote_os,
         }
 
     def _resolve_target(self, request: dict) -> tuple[dict, int | None]:
@@ -503,7 +511,7 @@ class SessionManager:
             await self._send_text(session, {"type": "bell"})
         elif isinstance(event, Clipboard):
             if session.clip_mode in ("both", "recv") and event.data:
-                await self._send_text(session, {"type": "clipboard", "text": decode_clipboard(event.data, session.clip_encode)})
+                await self._send_text(session, {"type": "clipboard", "text": decode_clipboard(event.data, session.clip_decode)})
         elif isinstance(event, ResizeResult):
             if event.status == 0:
                 await self._send_text(session, {"type": "resized", "width": event.width, "height": event.height, "status": 0})
@@ -697,8 +705,30 @@ def _clamp_int(value: Any, default: int, fallback: int, low: int, high: int) -> 
     return max(low, min(high, result))
 
 
+def resolve_remote_os(connection_os: str | None, security_type: int) -> str:
+    """远程是什么系统：连接库里记的为准；没记（或者只记了「其他」）的看认证方式——
+    Apple 的「屏幕共享」只用 ARD（30）这一种认证，用它连上的就是 Mac。"""
+    if connection_os and connection_os != "other":
+        return connection_os
+    return "mac" if security_type == SEC_DH else (connection_os or "other")
+
+
+def resolve_clip_encode(mode: str, remote_os: str) -> str:
+    """剪贴板「编码 = 自动」时，本机 → 远程的文字按哪种单字节编码发。
+
+    标准 VNC 的 ClientCutText 只能传单字节字符，中文发过去是什么样全看服务端怎么解释这些字节：
+      - Mac（屏幕共享）、Linux：按 UTF-8 解释。以前一律按 GBK 发，中文到了 Mac 上是一串解不开的字节，
+        整段被丢掉，表现为「复制了中文，远程粘贴不出来」；
+      - Windows：服务端按系统代码页解释，中文 Windows 就是 GBK。
+    用户在设置里明确选了 UTF-8 / GBK 的，照选的来。
+    """
+    if mode in ("utf8", "gbk"):
+        return mode
+    return "utf8" if remote_os in ("mac", "lin") else "gbk"
+
+
 def encode_clipboard(text: str, mode: str) -> bytes:
-    """ClientCutText 只能传单字节字符：ASCII 原样，其余按设置转成 GBK（中文 Windows 的 ANSI 代码页）或 UTF-8。"""
+    """ClientCutText 只能传单字节字符：ASCII 原样，其余按编码设置转成 GBK 或 UTF-8（mode 已是定下来的那一种）。"""
     if mode == "utf8":
         return text.encode("utf-8")
     try:
@@ -725,4 +755,6 @@ __all__ = [
     "encode_clipboard",
     "encode_frame",
     "merge_rects",
+    "resolve_clip_encode",
+    "resolve_remote_os",
 ]

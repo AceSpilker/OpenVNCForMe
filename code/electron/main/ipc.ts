@@ -3,6 +3,7 @@ import * as fs from 'node:fs';
 import * as http from 'node:http';
 import * as path from 'node:path';
 import type { CloseBehavior, DownloadResult, UpdateOptions, UpdateStatus } from '../../shared/electron';
+import { f11Release, f11Restore, f11State, type F11State } from './f11';
 import { errText, log, readLogTail } from './logger';
 import { isDev } from './paths';
 import {
@@ -175,6 +176,10 @@ export function registerIpc(): void {
     getMainWindow()?.setFullScreen(on === true);
   });
   ipcMain.handle('app:is-fullscreen', () => getMainWindow()?.isFullScreen() ?? false);
+  /* macOS 上 F11 被系统的「显示桌面」占着时的查看 / 让出 / 恢复（见 f11.ts）。只在用户点了才改系统设置 */
+  ipcMain.handle('app:f11-state', (): Promise<F11State> => f11State());
+  ipcMain.handle('app:f11-release', (): Promise<F11State> => f11Release());
+  ipcMain.handle('app:f11-restore', (): Promise<F11State> => f11Restore());
   ipcMain.handle('app:open-external', (_e, url: unknown) => {
     if (typeof url !== 'string' || !/^https?:\/\//i.test(url)) {
       throw new Error('openExternal：仅允许 http(s) 链接');

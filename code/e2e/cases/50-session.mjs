@@ -537,6 +537,7 @@ export async function run(t) {
       await setLinger(1);
       await app.moveTo(center.x, 1);
       await shown('顶边唤出');
+      await sleep(400); // 等淡入动画走完再量位置
       const item = await app.eval(() => {
         const r = document.querySelector('.session-view .fb-item').getBoundingClientRect();
         return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
@@ -786,11 +787,14 @@ export async function run(t) {
     await app.input('Input.dispatchKeyEvent', { type: 'keyUp', ...h });
     t.equal(await typed(), '+104,-104,+104,-104,+104,-104,+104,-104', '第一次按下发一次，之后每次重复补发「松开再按下」，最后松开');
     // 修饰键长按：重复事件不发给远程（不然远程的 Ctrl 会被反复松开再按）
+    // 本机是 macOS、办公预设把本机 Ctrl 换成了远程的 Alt：发出的 keysym 是哪一个取决于映射，这里只看「按一下、松一下，重复不重发」
     const ctrl = { key: 'Control', code: 'ControlLeft', windowsVirtualKeyCode: 17, nativeVirtualKeyCode: 17, modifiers: 2, location: 1 };
     await app.input('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...ctrl });
     await app.input('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...ctrl, autoRepeat: true });
     await app.input('Input.dispatchKeyEvent', { type: 'keyUp', ...ctrl });
-    t.equal(await typed(), `+${KEYSYM.CTRL},-${KEYSYM.CTRL}`, '修饰键的重复事件不重发');
+    const modifier = (await typed()).split(',');
+    t.equal(modifier.length, 2, '修饰键长按：只有按下、松开各一次（重复事件不重发）');
+    t.equal(modifier[0].slice(1), modifier[1].slice(1), '按下和松开是同一个 keysym');
     // 按住的过程中松开 Shift：字符从大写变成小写，之后的重复按新的字符发
     const j = (shift) => ({ key: shift ? 'J' : 'j', code: 'KeyJ', windowsVirtualKeyCode: 74, nativeVirtualKeyCode: 74, modifiers: shift ? 8 : 0 });
     const shift = { key: 'Shift', code: 'ShiftLeft', windowsVirtualKeyCode: 16, nativeVirtualKeyCode: 16, modifiers: 8, location: 1 };
@@ -800,7 +804,7 @@ export async function run(t) {
     await app.input('Input.dispatchKeyEvent', { type: 'keyUp', ...shift, modifiers: 0 });
     await app.input('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...j(false), autoRepeat: true });
     await app.input('Input.dispatchKeyEvent', { type: 'keyUp', ...j(false) });
-    t.equal(await typed(), `+${KEYSYM.SHIFT},+74,-74,+74,-74,-74,+106,-106,-${KEYSYM.SHIFT}`, '松开 Shift 后重复的变成小写 j');
+    t.equal(await typed(), `+${KEYSYM.SHIFT},+74,-74,+74,-${KEYSYM.SHIFT},-74,+106,-106`, '松开 Shift 的那一刻先发 Shift 的松开，之后的重复变成小写 j');
     return '按住不放持续输入，修饰键不重复';
   });
 
@@ -811,7 +815,10 @@ export async function run(t) {
     const typed = async () => app.eval(() => window.__keys.splice(0).join(','));
     const fullscreen = async () => (await t.main.windowState()).fullscreen;
     /** 走主进程的 sendInputEvent：和真实键盘同一条路（先过主进程的 before-input-event，再到页面） */
-    const send = (events) => t.main.eval(`${E}.BrowserWindow.getAllWindows()[0].webContents.sendInputEvent(${JSON.stringify(events)})`);
+    // 一次只能发一个事件
+    const send = async (events) => {
+      for (const event of events) await t.main.eval(`${E}.BrowserWindow.getAllWindows()[0].webContents.sendInputEvent(${JSON.stringify(event)})`);
+    };
     const waitFullscreen = async (want) => {
       for (let i = 0; i < 80 && (await fullscreen()) !== want; i += 1) await sleep(100);
       if ((await fullscreen()) !== want) throw new Error(`窗口没有${want ? '进入' : '退出'}全屏`);
@@ -830,11 +837,35 @@ export async function run(t) {
       await app.click('.session-view .fb-item', { text: '退出全屏', exact: true });
       await waitFullscreen(false);
       t.equal(await fullscreen(), false, '用工具条上的按钮退出全屏');
-      // Shift + F11 是要发给远程的组合键，不归应用
+      // Shift + F11 是要发给远程的组合键，不归应用。测试窗口不抢焦点，主进程注入的按键到不了页面，
+      // 所以这里分两步看：主进程确实看到了带 Shift 的 F11、没有把它当成全屏键（窗口没进全屏）；
+      // 页面这一侧对带修饰键的 F11 没有特殊处理，原样发给远程
+      await t.main.eval(
+        `(() => { globalThis.__f11Seen = []; ${E}.BrowserWindow.getAllWindows()[0].webContents.on('before-input-event', (_e, input) => { if (input.key === 'F11') globalThis.__f11Seen.push([input.type, input.shift]); }); })()`,
+      );
       await send([{ type: 'keyDown', keyCode: 'Shift' }, { type: 'keyDown', keyCode: 'F11', modifiers: ['shift'] }, { type: 'keyUp', keyCode: 'F11', modifiers: ['shift'] }, { type: 'keyUp', keyCode: 'Shift' }]);
       await sleep(500);
       t.equal(await fullscreen(), false, 'Shift + F11 不切换全屏');
-      t.equal(await typed(), `+${KEYSYM.SHIFT},+65474,-65474,-${KEYSYM.SHIFT}`, 'Shift + F11 原样发给了远程');
+      t.equal(JSON.stringify(await t.main.eval('globalThis.__f11Seen')), JSON.stringify([['keyDown', true], ['keyUp', true]]), '主进程看到的是带 Shift 的 F11');
+      await app.eval(() => document.activeElement?.blur?.());
+      // macOS 上 Shift + F11 被系统当成另一个功能键（Chromium 按它的规则换算），所以只断言「一个功能键被原样发出」
+      const shiftDown = { key: 'Shift', code: 'ShiftLeft', windowsVirtualKeyCode: 16, nativeVirtualKeyCode: 16, modifiers: 8, location: 1 };
+      const f11 = { key: 'F11', code: 'F11', windowsVirtualKeyCode: 103, nativeVirtualKeyCode: 103, modifiers: 8 };
+      await app.input('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...shiftDown });
+      await app.input('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...f11 });
+      await app.input('Input.dispatchKeyEvent', { type: 'keyUp', ...f11 });
+      await app.input('Input.dispatchKeyEvent', { type: 'keyUp', ...shiftDown, modifiers: 0 });
+      const forwarded = (await typed()).split(',');
+      const sym = (event) => Number(event.slice(1));
+      const fine =
+        forwarded.length === 4 &&
+        forwarded[0] === `+${KEYSYM.SHIFT}` &&
+        forwarded[3] === `-${KEYSYM.SHIFT}` &&
+        forwarded[1].startsWith('+') &&
+        forwarded[2] === `-${sym(forwarded[1])}` &&
+        sym(forwarded[1]) >= 0xffbe &&
+        sym(forwarded[1]) <= 0xffd5;
+      t.equal(fine, true, `页面把 Shift + 功能键原样发给远程（${forwarded.join(',')}）`);
     } finally {
       if (await fullscreen()) await t.main.eval(`${E}.BrowserWindow.getAllWindows()[0].setFullScreen(false)`);
     }

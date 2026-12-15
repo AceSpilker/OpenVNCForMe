@@ -142,6 +142,8 @@ export async function run(t) {
     t.equal(`${first.supported}/${first.occupied}/${first.releasedByApp}`, 'true/true/false', '开始：F11 被系统的「显示桌面」占着');
     const waitState = (predicate, label) => waitUntil(async () => predicate(await state()), { label });
     try {
+      // 单独跑这一组时连接库还是空的：先建两条连接，末尾才回得到连接中心
+      await prepare(t);
       await goSettings(app, '会话与画质');
       await app.waitFor(() => Array.from(document.querySelectorAll('.setting-row')).some((row) => row.textContent.includes('F11 全屏键')), { label: '设置页上有「F11 全屏键」' });
       await app.click('.setting-row button', { scope: '.setting-row', scopeText: 'F11 全屏键', text: '关掉「显示桌面」的 F11', exact: true });
@@ -324,6 +326,10 @@ export async function run(t) {
     await app.tapKey('a');
     await app.press('F11');
     t.equal(await app.eval(() => window.__keys.length), 0, '锁定期间按键不会发到远程');
+    // F11 归应用：锁定期间到不了远程，本机窗口却照常切换全屏（和 ⌃⌘F、窗口上的绿色按钮一样）。
+    // 记下来，用例末尾还原；全屏下没有标题栏，留给后面的用例会连带出错
+    const f11Fullscreen = (await t.main.windowState()).fullscreen;
+    if (process.platform === 'darwin') t.equal(f11Fullscreen, true, '锁定期间按 F11：切换的是本机窗口全屏');
     await app.type('.lock-card input', 'wrong-password');
     await app.click('.lock-card button', { text: '解锁', exact: true });
     await waitMessage(app, '主密码不正确');
@@ -332,6 +338,10 @@ export async function run(t) {
     await app.click('.lock-card button', { text: '解锁', exact: true });
     await app.waitFor(() => !document.querySelector('.lock-overlay'), { label: '解锁' });
     t.equal((await tabSnapshot(app, '壳-免密'))?.status, 'connected', '解锁后会话还在');
+    if (f11Fullscreen) {
+      await t.main.eval(`(() => { const win = ${E}.BrowserWindow.getAllWindows()[0]; win.setFullScreen(false); return true; })()`);
+      await app.waitFor(() => !document.querySelector('.shell')?.classList.contains('immersive'), { label: '还原：退出全屏' });
+    }
     return '设置 → 锁定 → 解锁';
   });
 

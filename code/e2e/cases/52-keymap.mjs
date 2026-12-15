@@ -64,19 +64,22 @@ export async function run(t) {
     await addConnection(t, { name: '键位-Mac远程-原样', port: t.env.vncPort, env: 'test', os: 'mac', keymapMode: 'native', keymap: [] });
     // 键位配置按 navigator.platform 判断本机是不是 Mac：测试机是 Mac，这里把本机当成 Windows
     await app.eval(() => Object.defineProperty(navigator, 'platform', { get: () => 'Win32', configurable: true }));
-    const press = async (name, key) => {
-      await openSession(t, name);
+    /** 会话开着的时候单独按一下修饰键，返回这次发出的 keysym 序列 */
+    const press = async (key) => {
       await recordKeys(app);
       await app.tapModifier(key);
       await sleep(150);
       return app.eval(() => window.__keys.splice(0));
     };
     try {
+      await openSession(t, '键位-Mac远程');
       t.equal((await tabSnapshot(app, '键位-Mac远程')).remoteOs, 'mac', '后端告诉界面：这台远程是 Mac');
-      t.equal(JSON.stringify(await press('键位-Mac远程', 'Control')), JSON.stringify([`+${KEYSYM.SUPER}`, `-${KEYSYM.SUPER}`]), 'Mac 远程：Ctrl 发成 Cmd（Super_L）');
-      t.equal(JSON.stringify(await press('键位-Mac远程', 'Alt')), JSON.stringify([`+${KEYSYM.ALT}`, `-${KEYSYM.ALT}`]), 'Alt 不动');
-      t.equal(JSON.stringify(await press('键位-Win远程', 'Control')), JSON.stringify([`+${KEYSYM.CTRL}`, `-${KEYSYM.CTRL}`]), 'Windows 远程：Ctrl 原样');
-      t.equal(JSON.stringify(await press('键位-Mac远程-原样', 'Control')), JSON.stringify([`+${KEYSYM.CTRL}`, `-${KEYSYM.CTRL}`]), '那台主机选了「原样发送」：不换');
+      t.equal(JSON.stringify(await press('Control')), JSON.stringify([`+${KEYSYM.SUPER}`, `-${KEYSYM.SUPER}`]), 'Mac 远程：Ctrl 发成 Cmd（Super_L）');
+      t.equal(JSON.stringify(await press('Alt')), JSON.stringify([`+${KEYSYM.ALT}`, `-${KEYSYM.ALT}`]), 'Alt 不动');
+      await openSession(t, '键位-Win远程');
+      t.equal(JSON.stringify(await press('Control')), JSON.stringify([`+${KEYSYM.CTRL}`, `-${KEYSYM.CTRL}`]), 'Windows 远程：Ctrl 原样');
+      await openSession(t, '键位-Mac远程-原样');
+      t.equal(JSON.stringify(await press('Control')), JSON.stringify([`+${KEYSYM.CTRL}`, `-${KEYSYM.CTRL}`]), '那台主机选了「原样发送」：不换');
     } finally {
       await app.eval(() => delete navigator.platform);
     }

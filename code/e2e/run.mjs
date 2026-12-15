@@ -49,6 +49,8 @@ const ENGINE = path.join(
 const argv = process.argv.slice(2);
 const onlyIndex = argv.indexOf('--only');
 const FILTER = onlyIndex >= 0 ? String(argv[onlyIndex + 1] ?? '') : '';
+/** 在主进程的调试连接里取 electron 模块 */
+const E = `process.mainModule.require('electron')`;
 
 /* ------------------------------ 用例上下文 ------------------------------ */
 
@@ -90,6 +92,18 @@ class Tester {
       });
     } catch {
       /* 应用可能已经退出 */
+    }
+    // 上一个用例可能让窗口停在全屏（F11、菜单、工具条上的按钮）：全屏下没有标题栏和标签栏，setBounds 也不生效，
+    // 后面的用例会连带出错。这里统一退出来，并等界面真的离开沉浸模式（macOS 退出全屏有一段动画）
+    if (this.main) {
+      try {
+        if ((await this.main.windowState()).fullscreen) {
+          await this.main.eval(`(() => { ${E}.BrowserWindow.getAllWindows()[0].setFullScreen(false); return true; })()`);
+          await this.app.waitFor(() => !document.querySelector('.shell')?.classList.contains('immersive'), { label: '退出全屏', timeout: 5000 });
+        }
+      } catch {
+        /* 应用可能已经退出 */
+      }
     }
     // 上一个用例中途失败时，可能把测试服务端停在了半路（停了还没来得及重启）。
     // 不恢复的话，后面每个要连主机的用例都会连锁失败，把真正的问题淹掉。已经在跑的不动。

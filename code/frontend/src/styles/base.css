@@ -356,7 +356,14 @@ input, textarea { user-select: text; }
 .mt14 { margin-top: 14px; }
 .tag-group { display: flex; gap: 4px; flex-wrap: wrap; }
 
-/* 全屏时悬浮工具条自动隐藏：收起时整条滑出窗口上方，动一下鼠标再滑回来 */
-.float-toolbar-wrap { transition: transform 0.25s ease, opacity 0.25s ease; }
-.float-toolbar-wrap.is-hidden { transform: translateY(-130%); opacity: 0; pointer-events: none; }
+/* 全屏时悬浮工具条自动隐藏：收起时淡出并往上挪几像素，鼠标贴到顶边再出来。
+   以前是整条滑出窗口上方（-130%）再滑回来：滑进来的过程中整条工具条会从停在顶边的鼠标下面扫过，
+   悬停型的下拉被「扫」开，菜单留在半空收不掉。现在只挪几像素，工具条始终进不到顶边那一条里；
+   淡出完再隐藏，免得看不见的工具条还挡着远程画面顶部 */
+.float-toolbar-wrap { transition: transform 0.2s ease, opacity 0.2s ease, visibility 0s; }
+.float-toolbar-wrap.is-hidden {
+  transform: translateY(-12px); opacity: 0; visibility: hidden; pointer-events: none;
+  transition: transform 0.2s ease, opacity 0.2s ease, visibility 0s linear 0.2s;
+}
+.float-toolbar-wrap.is-hidden .float-toolbar { pointer-events: none; }
 .fb-item.fb-caret { padding-left: 7px; padding-right: 7px; }

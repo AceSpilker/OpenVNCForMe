@@ -216,6 +216,7 @@ onUnmounted(() => {
   if (onActivity) document.removeEventListener('mousemove', onActivity);
   document.removeEventListener('mouseleave', onPointerLeave);
   cancelToolbarHide();
+  toolbarDropdowns.clear();
   if (followTimer !== null) window.clearTimeout(followTimer);
   if (recorder.value !== null) stopRecording(true);
 });
@@ -315,11 +316,20 @@ function toolbarLingerMs(): number {
   return Math.max(1, settingsStore.settings?.toolbarLinger ?? 2) * 1000;
 }
 
-/** 工具条弹出的菜单、气泡有没有还开着的。开着的菜单不能跟着收走的工具条被甩在半空 */
-function toolbarPopperOpen(): boolean {
-  return Array.from(document.querySelectorAll('.el-popper')).some(
-    (popper) => popper.getClientRects().length > 0 && !popper.matches('[class*="-leave-active"]'),
-  );
+/** 工具条上的下拉菜单（模板里每个下拉都挂了 :ref="trackDropdown"） */
+const toolbarDropdowns = new Set<{ handleClose: () => void }>();
+
+/** 每次重新渲染都会再调用一遍，同一个实例登记多次也只算一个。卸载了的组件留着不碍事（handleClose 是空操作） */
+function trackDropdown(el: unknown): void {
+  if (el && typeof el === 'object' && 'handleClose' in el) toolbarDropdowns.add(el as { handleClose: () => void });
+}
+
+/**
+ * 收工具条之前先把它开着的菜单收掉。悬停型的下拉靠「鼠标离开」才收，光标被一下子挪走（或者菜单因为
+ * 别的原因滞留）时它可能一直开着；菜单开着工具条就不能收，结果两个都留在画面上。
+ */
+function closeToolbarMenus(): void {
+  for (const dropdown of toolbarDropdowns) dropdown.handleClose();
 }
 
 /** 鼠标是不是「在工具条上」：贴在顶边，或者停在工具条、它弹出的菜单上 */
@@ -340,7 +350,7 @@ function cancelToolbarHide(): void {
  *   - 鼠标贴到画面顶边才把它叫出来，在别处怎么动都不出现；
  *   - 叫出来之后，鼠标停在工具条、它弹出的菜单上就一直留着；离开之后过「设置 → 全屏时工具条停留」
  *     那么多秒收起。从离开那一刻开始算，期间鼠标在别处动不动都照样计时；
- *   - 菜单还开着的时候先不收，等它关了再计时；
+ *   - 收的时候把它开着的菜单也收掉；
  *   - 固定住以后一直不收。
  */
 function scheduleToolbarHide(): void {
@@ -350,11 +360,13 @@ function scheduleToolbarHide(): void {
     toolbarIdleTimer = null;
     if (toolbarPinned.value || !ui.windowFullscreen) return;
     if (pointerOnToolbar()) return; // 鼠标又回到工具条上了：留着，等它再离开时重新计时
-    if (toolbarPopperOpen()) {
-      scheduleToolbarHide(); // 菜单还开着：过一会儿再看
-      return;
-    }
-    toolbarHidden.value = true;
+    closeToolbarMenus();
+    // 组件库收菜单有 150 毫秒的延迟：等它开始收了再收工具条，两者一起淡出
+    toolbarIdleTimer = window.setTimeout(() => {
+      toolbarIdleTimer = null;
+      if (toolbarPinned.value || !ui.windowFullscreen || pointerOnToolbar()) return;
+      toolbarHidden.value = true;
+    }, 160);
   }, toolbarLingerMs());
 }
 
@@ -776,7 +788,7 @@ function copyHud(): void {
     <!-- 悬浮工具栏。mousedown 不让浏览器转移焦点：点过工具条之后按键照样直接进远程，不用再点一下远程画面 -->
     <div class="float-toolbar-wrap" :class="{ 'is-hidden': toolbarHidden }">
       <div class="float-toolbar" @mousedown.prevent>
-        <el-dropdown v-if="ui.immersive && otherSessions.length > 1" @command="switchSession">
+        <el-dropdown :ref="trackDropdown" v-if="ui.immersive && otherSessions.length > 1" @command="switchSession">
           <span class="fb-item sky" style="cursor: pointer" title="切换会话（标签栏在全屏时收起了）"><el-icon><Switch /></el-icon> 会话 ▾</span>
           <template #dropdown>
             <el-dropdown-item
@@ -788,7 +800,7 @@ function copyHud(): void {
           </template>
         </el-dropdown>
 
-        <el-dropdown>
+        <el-dropdown :ref="trackDropdown">
           <span class="fb-item sky" style="cursor: pointer">画质：{{ QUALITY_OPTIONS.find((q) => q.value === tab.quality)?.label }}</span>
           <template #dropdown>
             <el-dropdown-item v-for="q in QUALITY_OPTIONS" :key="q.value" :command="q.value" @click="setQuality(q.value)">
@@ -797,7 +809,7 @@ function copyHud(): void {
           </template>
         </el-dropdown>
 
-        <el-dropdown>
+        <el-dropdown :ref="trackDropdown">
           <span class="fb-item" style="cursor: pointer">缩放：{{ SCALE_OPTIONS.find((s) => s.value === tab.scale)?.label }}</span>
           <template #dropdown>
             <el-dropdown-item v-for="s in SCALE_OPTIONS" :key="s.value" @click="setScale(s.value)">
@@ -810,14 +822,14 @@ function copyHud(): void {
           {{ tab.readOnly ? '只读观察中' : '控制中' }}
         </span>
 
-        <el-dropdown>
+        <el-dropdown :ref="trackDropdown">
           <span class="fb-item violet" style="cursor: pointer"><el-icon><Connection /></el-icon> 组合键 ▾</span>
           <template #dropdown>
             <el-dropdown-item v-for="c in comboItems" :key="c.keys" @click="sendSystemCombo(c.keys)">{{ c.name }}</el-dropdown-item>
           </template>
         </el-dropdown>
 
-        <el-dropdown>
+        <el-dropdown :ref="trackDropdown">
           <span class="fb-item" style="cursor: pointer">分辨率 {{ tab.width }}×{{ tab.height }} ▾</span>
           <template #dropdown>
             <el-dropdown-item @click="toggleFollowResize">
@@ -830,7 +842,7 @@ function copyHud(): void {
           </template>
         </el-dropdown>
 
-        <el-dropdown v-if="(settingsStore.settings?.macros ?? []).length > 0">
+        <el-dropdown :ref="trackDropdown" v-if="(settingsStore.settings?.macros ?? []).length > 0">
           <span class="fb-item violet" style="cursor: pointer"><el-icon><Memo /></el-icon> 宏 ▾</span>
           <template #dropdown>
             <el-dropdown-item v-for="(m, i) in settingsStore.settings?.macros ?? []" :key="i" @click="sendMacro(m.keys)">
@@ -845,7 +857,7 @@ function copyHud(): void {
         <span class="fb-item" style="cursor: pointer" title="保存为 PNG（主机名_时间戳）" @click="screenshot">
           <el-icon><Camera /></el-icon> 截图
         </span>
-        <el-dropdown trigger="click">
+        <el-dropdown :ref="trackDropdown" trigger="click">
           <span class="fb-item fb-caret" style="cursor: pointer" title="复制到剪贴板"><el-icon><ArrowDown /></el-icon></span>
           <template #dropdown>
             <el-dropdown-item @click="copyScreenshot">复制到剪贴板</el-dropdown-item>
@@ -857,7 +869,7 @@ function copyHud(): void {
           <span v-if="recorder" class="rec-dot" />{{ recorder ? '停止录屏' : '录屏' }}
         </span>
 
-        <el-dropdown>
+        <el-dropdown :ref="trackDropdown">
           <span class="fb-item" :class="annotateOn ? 'sky' : ''" style="cursor: pointer"><el-icon><EditPen /></el-icon> 标注 {{ annotateOn ? '中' : '' }}</span>
           <template #dropdown>
             <div style="padding: 8px 12px; min-width: 220px">

@@ -3,4 +3,4 @@
 要改版本号：改 release.config.jsonc，再运行 npm run version:sync。
 """
 
-VERSION = "0.2.0"
+VERSION = "0.2.1"

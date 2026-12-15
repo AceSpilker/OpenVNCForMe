@@ -56,9 +56,12 @@ export function collectArtifacts(config, stageDir) {
   if (!platformKey) fail(`这台机器的系统（${process.platform}）不在配置的 platforms 里，不知道成果物该收进哪个文件夹`);
   if (!fs.existsSync(stageDir)) fail(`暂存目录不存在：${stageDir}`);
   const matchers = config.deliverables.map(globToRegExp);
+  // 只收这一次版本的：暂存目录里可能还留着上一个版本打出来的包，不能跟着混进新版本的目录
+  const versionTag = [`-${config.version}-`, `-${config.version}.`];
+  const isThisVersion = (name) => /^latest/.test(name) || versionTag.some((tag) => name.includes(tag));
   const names = fs
     .readdirSync(stageDir, { withFileTypes: true })
-    .filter((entry) => entry.isFile() && matchers.some((re) => re.test(entry.name)))
+    .filter((entry) => entry.isFile() && matchers.some((re) => re.test(entry.name)) && isThisVersion(entry.name))
     .map((entry) => entry.name)
     .sort();
   if (names.length === 0) fail(`暂存目录里没有成果物（按 ${config.deliverables.join('、')} 找过）：${stageDir}`);

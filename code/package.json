@@ -1,7 +1,7 @@
 {
   "name": "openvncforme",
   "productName": "OpenVNCForMe",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "private": true,
   "description": "OpenVNCForMe —— 中国版现代化 VNC 客户端（Electron + Vue 3 + Python）",
   "author": "AceSpilker",

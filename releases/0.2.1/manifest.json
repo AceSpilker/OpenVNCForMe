@@ -1,0 +1,188 @@
+{
+  "name": "OpenVNCForMe",
+  "version": "0.2.1",
+  "sourceCommit": "00acc04a78450e1a85ceb111ca60163568c3a94c",
+  "platforms": {
+    "macos": "macOS",
+    "windows": "Windows",
+    "helper": "远程助手"
+  },
+  "counts": {
+    "helper": 4,
+    "macos": 5,
+    "windows": 10
+  },
+  "files": [
+    {
+      "path": "helper/OpenVNCForMe-Helper-0.2.1-macos-arm64.zip",
+      "platform": "helper",
+      "arch": "arm64",
+      "kind": "helper",
+      "size": 2390134,
+      "sha256": "f1d126e7f1241cb45e1240aff25c641d9290b0d9ab7dea25277f35f62a4442ce",
+      "builtAt": "2026-12-15T13:01:01.376Z"
+    },
+    {
+      "path": "helper/OpenVNCForMe-Helper-0.2.1-macos-x64.zip",
+      "platform": "helper",
+      "arch": "x64",
+      "kind": "helper",
+      "size": 2626342,
+      "sha256": "57dcd40946396c403206f7a4f02fe24ff2887c0e14fdd421bde3f1184e6696ac",
+      "builtAt": "2026-12-15T13:01:01.700Z"
+    },
+    {
+      "path": "helper/OpenVNCForMe-Helper-0.2.1-windows-arm64.zip",
+      "platform": "helper",
+      "arch": "arm64",
+      "kind": "helper",
+      "size": 2370260,
+      "sha256": "d4997e1d3485f3df7f4c62b4bc9da9a6a87160abb22b67c89ce8abd738376fc6",
+      "builtAt": "2026-12-15T13:01:01.121Z"
+    },
+    {
+      "path": "helper/OpenVNCForMe-Helper-0.2.1-windows-x64.zip",
+      "platform": "helper",
+      "arch": "x64",
+      "kind": "helper",
+      "size": 2680945,
+      "sha256": "c6d9f8290646ce3e479411f002127a5c4def6a17b7ec9ea0d808bb6d977a0c7d",
+      "builtAt": "2026-12-15T13:01:00.870Z"
+    },
+    {
+      "path": "macos/latest-mac.yml",
+      "platform": "macos",
+      "arch": null,
+      "kind": "update-meta",
+      "size": 524,
+      "sha256": "c7294581d78b956e7659848c97d177799b225b80b40ff480a4ff257ae71b00df",
+      "builtAt": "2026-12-15T13:03:01.401Z"
+    },
+    {
+      "path": "macos/OpenVNCForMe-0.2.1-arm64-mac.dmg",
+      "platform": "macos",
+      "arch": "arm64",
+      "kind": "installer",
+      "size": 171347275,
+      "sha256": "d82ba7d9d428ab84f2ff3789f2a0c337d4832d67d7576110be7c115cf2251d6b",
+      "builtAt": "2026-12-15T13:02:18.017Z"
+    },
+    {
+      "path": "macos/OpenVNCForMe-0.2.1-arm64-mac.dmg.blockmap",
+      "platform": "macos",
+      "arch": "arm64",
+      "kind": "update-meta",
+      "size": 180635,
+      "sha256": "13a442f92841e79408382c8d1af6b83f449fad3ca79150acd763e0520f49daf8",
+      "builtAt": "2026-12-15T13:02:26.935Z"
+    },
+    {
+      "path": "macos/OpenVNCForMe-0.2.1-arm64-mac.zip",
+      "platform": "macos",
+      "arch": "arm64",
+      "kind": "update",
+      "size": 165914515,
+      "sha256": "bc68706757ec2e0156b8cb011fecddd82ce08b7db4756d7bd7309b31de60f0d9",
+      "builtAt": "2026-12-15T13:02:55.704Z"
+    },
+    {
+      "path": "macos/OpenVNCForMe-0.2.1-arm64-mac.zip.blockmap",
+      "platform": "macos",
+      "arch": "arm64",
+      "kind": "update-meta",
+      "size": 175089,
+      "sha256": "1b5ac550881e373bbbce29790a18cbf6e37180e8e10bbd425355644da2fae043",
+      "builtAt": "2026-12-15T13:03:01.395Z"
+    },
+    {
+      "path": "windows/latest.yml",
+      "platform": "windows",
+      "arch": null,
+      "kind": "update-meta",
+      "size": 681,
+      "sha256": "53f1b013273c4298d192bceb4e3616363d8ba6cd1fee93243f90850081aa248e",
+      "builtAt": "2026-12-15T13:28:50.202Z"
+    },
+    {
+      "path": "windows/OpenVNCForMe-0.2.1-arm64.exe",
+      "platform": "windows",
+      "arch": "arm64",
+      "kind": "portable",
+      "size": 138247194,
+      "sha256": "6324fe7ce176c23ec1ef688f087e81eaf6ca67afbd73f77726ec5d442eddc64d",
+      "builtAt": "2026-12-15T13:28:48.440Z"
+    },
+    {
+      "path": "windows/OpenVNCForMe-0.2.1-x64.exe",
+      "platform": "windows",
+      "arch": "x64",
+      "kind": "portable",
+      "size": 147798218,
+      "sha256": "dc5f8df8c7f5e206fc1790d7eb947583d4ecbe11c79d4ac74a435659081b6a8a",
+      "builtAt": "2026-12-15T13:28:48.551Z"
+    },
+    {
+      "path": "windows/OpenVNCForMe-0.2.1.exe",
+      "platform": "windows",
+      "arch": "universal",
+      "kind": "portable",
+      "size": 285667020,
+      "sha256": "b3905ad336eef7bc7cc89fa69384bdae8f8d2706888064c0d98ec7b07178838b",
+      "builtAt": "2026-12-15T13:28:50.075Z"
+    },
+    {
+      "path": "windows/OpenVNCForMe-Setup-0.2.1-arm64.exe",
+      "platform": "windows",
+      "arch": "arm64",
+      "kind": "installer",
+      "size": 153167279,
+      "sha256": "26f7e7432be72d1885373e5fa4a454864d98863b847d2f0f476c1fdd12dfd924",
+      "builtAt": "2026-12-15T13:20:02.817Z"
+    },
+    {
+      "path": "windows/OpenVNCForMe-Setup-0.2.1-arm64.exe.blockmap",
+      "platform": "windows",
+      "arch": "arm64",
+      "kind": "installer",
+      "size": 160734,
+      "sha256": "95debc2eb28f228d87dc74874953f3bedc475ac3aae91690cbfea79330eb8e0e",
+      "builtAt": "2026-12-15T13:20:34.710Z"
+    },
+    {
+      "path": "windows/OpenVNCForMe-Setup-0.2.1-x64.exe",
+      "platform": "windows",
+      "arch": "x64",
+      "kind": "installer",
+      "size": 164168525,
+      "sha256": "01f53d3b9f4661d1216cbd91ac6187f39e7ecc332c7df3ce1928bcd1a09a6c09",
+      "builtAt": "2026-12-15T13:20:03.019Z"
+    },
+    {
+      "path": "windows/OpenVNCForMe-Setup-0.2.1-x64.exe.blockmap",
+      "platform": "windows",
+      "arch": "x64",
+      "kind": "installer",
+      "size": 173043,
+      "sha256": "03fec68e9e65de59fe9c86f822db4a0f1f842b7256ee3f9a38717c56bf0a5a2d",
+      "builtAt": "2026-12-15T13:20:35.439Z"
+    },
+    {
+      "path": "windows/OpenVNCForMe-Setup-0.2.1.exe",
+      "platform": "windows",
+      "arch": "universal",
+      "kind": "installer",
+      "size": 316710195,
+      "sha256": "0937a276bf94b89ce98cdbfc51f35dcdc5b21366db48f0dbb9a42e9fc266b012",
+      "builtAt": "2026-12-15T13:20:08.228Z"
+    },
+    {
+      "path": "windows/OpenVNCForMe-Setup-0.2.1.exe.blockmap",
+      "platform": "windows",
+      "arch": null,
+      "kind": "installer",
+      "size": 330974,
+      "sha256": "998c8700ffa1b8504379d144cdec1dc0bfb92c23f37c4116bada13ae8822614c",
+      "builtAt": "2026-12-15T13:20:42.682Z"
+    }
+  ]
+}

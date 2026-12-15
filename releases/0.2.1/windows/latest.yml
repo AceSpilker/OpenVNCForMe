@@ -1,0 +1,14 @@
+version: 0.2.1
+files:
+  - url: OpenVNCForMe-Setup-0.2.1.exe
+    sha512: H+dUVFefNQQZCNTESeAWzqZ2b2n0PI5r5Y6DCAkuPvidjYEAd+RwvEFMvmHaZxVDFq2tJyVeSEMtk18W/6yAaw==
+    size: 316710195
+  - url: OpenVNCForMe-Setup-0.2.1-x64.exe
+    sha512: tXW8KY6oeV14B0TIoVG98VBbZczaV/NQNudbAYdP+H6slDUfqGTtRqouvN0Mw7zYQPafery+kfCGYZlvfF0UlQ==
+    size: 164168525
+  - url: OpenVNCForMe-Setup-0.2.1-arm64.exe
+    sha512: sX5/RzvzH8UGYCnf9DwhMktowp+r8RUZ1QFj84+f4GFoagIcTKViRx8MNrqPpPJvHZQOIK94JVFwB77r1rPuTg==
+    size: 153167279
+path: OpenVNCForMe-Setup-0.2.1.exe
+sha512: H+dUVFefNQQZCNTESeAWzqZ2b2n0PI5r5Y6DCAkuPvidjYEAd+RwvEFMvmHaZxVDFq2tJyVeSEMtk18W/6yAaw==
+releaseDate: '2026-12-15T13:28:50.187Z'
